@@ -1,5 +1,9 @@
 package dev.mozhno.settings;
 
+import dev.mozhno.events.DomainEvent;
+import dev.mozhno.events.DomainEventPublisher;
+import dev.mozhno.exception.BadRequestException;
+import dev.mozhno.security.IpWhitelist;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -11,9 +15,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ProjectSettingsService {
     private final ProjectSettingsRepository repository;
+    private final DomainEventPublisher events;
 
-    public ProjectSettingsService(ProjectSettingsRepository repository) {
+    public ProjectSettingsService(ProjectSettingsRepository repository, DomainEventPublisher events) {
         this.repository = repository;
+        this.events = events;
     }
 
     /**
@@ -49,10 +55,31 @@ public class ProjectSettingsService {
             throw new IllegalArgumentException("projectId must not be null");
         }
         ProjectSettings settings = getOrCreate(projectId);
-        settings.setRequireMfa(request.isRequireMfa());
-        settings.setSessionTimeoutHours(request.getSessionTimeoutHours());
-        if (request.getIpWhitelist() != null) settings.setIpWhitelist(request.getIpWhitelist());
-        if (request.getAccentColor() != null) settings.setAccentColor(request.getAccentColor());
-        return repository.save(settings);
+        if (request.getRequireMfa() != null) {
+            settings.setRequireMfa(request.getRequireMfa());
+        }
+        if (request.getSessionTimeoutHours() != null) {
+            settings.setSessionTimeoutHours(request.getSessionTimeoutHours());
+        }
+        if (request.getIpWhitelist() != null) {
+            if (!IpWhitelist.isValid(request.getIpWhitelist())) {
+                throw new BadRequestException("Invalid IP whitelist format");
+            }
+            settings.setIpWhitelist(request.getIpWhitelist().isBlank() ? null : request.getIpWhitelist().trim());
+        }
+        if (request.getAccentColor() != null) {
+            String accent = request.getAccentColor().trim();
+            if (accent.isEmpty()) {
+                settings.setAccentColor(null);
+            } else if (!accent.matches("^#[0-9a-fA-F]{6}$")) {
+                throw new BadRequestException("Accent color must be a valid hex code (e.g. #3b82f1)");
+            } else {
+                settings.setAccentColor(accent.toLowerCase());
+            }
+        }
+        ProjectSettings saved = repository.save(settings);
+        events.publish(DomainEvent.of(projectId, "project_settings.updated", "project_settings",
+            projectId, "Project settings", "Security settings updated"));
+        return saved;
     }
 }

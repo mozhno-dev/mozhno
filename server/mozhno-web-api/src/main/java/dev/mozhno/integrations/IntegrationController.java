@@ -26,6 +26,7 @@ public class IntegrationController {
 
     @GetMapping
     @Operation(summary = "Get all integrations for a project")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<IntegrationResponse> getAll(@AuthenticationPrincipal UserPrincipal user) {
         List<Integration> integrations = integrationService.findByProjectId(user.projectId());
         return integrationAssembler.toResponseList(integrations);
@@ -33,6 +34,7 @@ public class IntegrationController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get integration by ID")
+    @PreAuthorize("hasRole('ADMIN')")
     public IntegrationResponse getById(@PathVariable Integer id,
                                        @AuthenticationPrincipal UserPrincipal user) {
         Integration integration = integrationService.findById(id, user.projectId());
@@ -72,6 +74,7 @@ public class IntegrationController {
 
     @GetMapping("/webhook-limit")
     @Operation(summary = "Get remaining webhook delivery quota for the project")
+    @PreAuthorize("hasRole('ADMIN')")
     public Map<String, Long> getWebhookLimit(@AuthenticationPrincipal UserPrincipal user) {
         Integer projectId = user.projectId();
         if (projectId == null) return Map.of("remaining", 0L);

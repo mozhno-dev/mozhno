@@ -2,9 +2,8 @@ package dev.mozhno.auth;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.security.SignatureException;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
@@ -97,7 +96,7 @@ public class JwtService {
             Integer projectId = claims.get("project_id", Integer.class);
 
             return new JwtToken(userId, claims.getSubject(), name, role, status, projectId);
-        } catch (ExpiredJwtException | SignatureException | MalformedJwtException | IllegalArgumentException e) {
+        } catch (JwtException | IllegalArgumentException e) {
             return null;
         }
     }
@@ -113,7 +112,7 @@ public class JwtService {
             return claims.get("project_id", Integer.class);
         } catch (ExpiredJwtException e) {
             return e.getClaims().get("project_id", Integer.class);
-        } catch (SignatureException | MalformedJwtException | IllegalArgumentException e) {
+        } catch (JwtException | IllegalArgumentException e) {
             return null;
         }
     }

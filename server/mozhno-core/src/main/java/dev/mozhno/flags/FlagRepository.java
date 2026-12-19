@@ -86,7 +86,8 @@ public class FlagRepository {
                    cd.name as context_name
             FROM flags f
             LEFT JOIN flag_strategies s ON f.id = s.flag_id AND s.environment_id = ?
-            LEFT JOIN context_definitions cd ON cd.id = s.context_definition_id
+                AND EXISTS (SELECT 1 FROM environments e WHERE e.id = s.environment_id AND e.project_id = f.project_id)
+            LEFT JOIN context_definitions cd ON cd.id = s.context_definition_id AND cd.project_id = f.project_id
             WHERE f.project_id = ? AND f.archived = FALSE
             ORDER BY f.id
             """;
@@ -118,8 +119,9 @@ public class FlagRepository {
                    e.name as environment_name
             FROM flags f
             LEFT JOIN flag_strategies s ON f.id = s.flag_id
-            LEFT JOIN context_definitions cd ON cd.id = s.context_definition_id
-            LEFT JOIN environments e ON e.id = s.environment_id
+                AND EXISTS (SELECT 1 FROM environments e2 WHERE e2.id = s.environment_id AND e2.project_id = f.project_id)
+            LEFT JOIN context_definitions cd ON cd.id = s.context_definition_id AND cd.project_id = f.project_id
+            LEFT JOIN environments e ON e.id = s.environment_id AND e.project_id = f.project_id
             WHERE f.project_id = ?
             ORDER BY f.id, s.environment_id
             """;
@@ -140,8 +142,9 @@ public class FlagRepository {
                    cd.name as context_name, e.name as environment_name
              FROM (SELECT id, project_id, name, flag_key, description, flag_type, created_at, creator_id, archived_by, archived_at, enabled, archived FROM flags WHERE project_id = ? ORDER BY id LIMIT ? OFFSET ?) f
             LEFT JOIN flag_strategies s ON f.id = s.flag_id
-            LEFT JOIN context_definitions cd ON cd.id = s.context_definition_id
-            LEFT JOIN environments e ON e.id = s.environment_id
+                AND EXISTS (SELECT 1 FROM environments e2 WHERE e2.id = s.environment_id AND e2.project_id = f.project_id)
+            LEFT JOIN context_definitions cd ON cd.id = s.context_definition_id AND cd.project_id = f.project_id
+            LEFT JOIN environments e ON e.id = s.environment_id AND e.project_id = f.project_id
             ORDER BY f.id, s.environment_id
             """;
         List<FlagWithStrategy> results = jdbc.query(sql, (rs, _) -> {
@@ -336,8 +339,8 @@ public class FlagRepository {
             flag.setId(keyHolder.getKey().intValue());
             flag.setCreatedAt(createTime);
         } else {
-            jdbc.update("UPDATE flags SET name = ?, description = ?, flag_type = ?, enabled = ? WHERE id = ? AND project_id = ?",
-                flag.getName(), flag.getDescription(), flag.getFlagType() != null ? flag.getFlagType().name() : "RELEASE", flag.isEnabled(), flag.getId(), flag.getProjectId());
+            jdbc.update("UPDATE flags SET name = ?, flag_key = ?, description = ?, flag_type = ?, enabled = ? WHERE id = ? AND project_id = ?",
+                flag.getName(), flag.getKey(), flag.getDescription(), flag.getFlagType() != null ? flag.getFlagType().name() : "RELEASE", flag.isEnabled(), flag.getId(), flag.getProjectId());
         }
         return flag;
     }
@@ -379,6 +382,7 @@ public class FlagRepository {
         return jdbc.update("UPDATE flags SET archived = FALSE, archived_by = NULL, archived_at = NULL WHERE id = ? AND project_id = ?", id, projectId);
     }
 
+    @CacheEvict(value = CacheNames.FLAGS, allEntries = true)
     public void deleteByProjectId(Integer projectId) {
         jdbc.update("DELETE FROM flags WHERE project_id = ?", projectId);
     }

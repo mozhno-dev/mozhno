@@ -53,7 +53,7 @@ public class ProjectSettingsRepository {
     public ProjectSettings save(ProjectSettings settings) {
         if (settings.getId() == null) {
             jdbc.update(
-                "INSERT INTO project_settings (project_id, require_mfa, session_timeout_hours, ip_whitelist, accent_color) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO project_settings (project_id, require_mfa, session_timeout_hours, ip_whitelist, accent_color) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id) DO NOTHING",
                 settings.getProjectId(), settings.isRequireMfa(), settings.getSessionTimeoutHours(), settings.getIpWhitelist(), settings.getAccentColor());
             return findByProjectId(settings.getProjectId());
         } else {

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Pattern;
 
 @Schema(description = "Partial update payload for a user")
 public record UserUpdateRequest(
+    @jakarta.validation.constraints.Size(max = 128)
     @Schema(description = "New plaintext password", nullable = true)
     String password,
 

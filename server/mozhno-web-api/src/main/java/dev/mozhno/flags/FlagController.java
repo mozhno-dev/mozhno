@@ -68,6 +68,7 @@ public class FlagController {
     public List<FlagResponse> getByEnvironment(
             @RequestParam Integer environmentId,
             @AuthenticationPrincipal UserPrincipal user) {
+        environmentService.findById(environmentId, user.projectId());
         List<FlagWithStrategy> flags = flagService.findByProjectIdWithStrategyForEnvironment(user.projectId(), environmentId);
         return flagAssembler.toResponses(flags);
     }

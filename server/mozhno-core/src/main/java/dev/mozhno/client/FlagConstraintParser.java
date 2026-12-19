@@ -1,6 +1,7 @@
 package dev.mozhno.client;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import dev.mozhno.Operator;
@@ -26,6 +27,52 @@ public final class FlagConstraintParser {
             op = op != null ? op : Operator.IN.getValue();
             val = val != null ? val : "";
         }
+    }
+
+    /**
+     * Strictly parses and validates the shape of a strategy constraints JSON array.
+     * Throws {@link IllegalArgumentException} when the JSON is malformed or does not
+     * match the expected array-of-objects format.
+     */
+    public static List<StrategyConstraint> parseStrategyConstraintsStrict(String json) {
+        if (json == null || json.isBlank()) {
+            return Collections.emptyList();
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(json);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid constraints JSON", e);
+        }
+        if (root == null || !root.isArray()) {
+            throw new IllegalArgumentException("Constraints must be a JSON array");
+        }
+        List<StrategyConstraint> result = new ArrayList<>(root.size());
+        for (JsonNode item : root) {
+            if (item == null || !item.isObject()) {
+                throw new IllegalArgumentException("Each constraint must be a JSON object");
+            }
+            JsonNode cdNode = item.get("cd");
+            if (cdNode == null || !cdNode.isIntegralNumber() || !cdNode.canConvertToInt() || cdNode.asInt() <= 0) {
+                throw new IllegalArgumentException("Each constraint requires a positive integer 'cd'");
+            }
+            JsonNode opNode = item.get("op");
+            if (opNode != null && !opNode.isNull() && !opNode.isTextual()) {
+                throw new IllegalArgumentException("Constraint 'op' must be a string");
+            }
+            String op = item.hasNonNull("op") ? item.get("op").asText() : Operator.IN.getValue();
+            JsonNode valNode = item.get("val");
+            String val;
+            if (valNode == null || valNode.isNull()) {
+                val = "";
+            } else if (valNode.isTextual() || valNode.isNumber() || valNode.isBoolean()) {
+                val = valNode.asText();
+            } else {
+                throw new IllegalArgumentException("Constraint 'val' must be a scalar value");
+            }
+            result.add(new StrategyConstraint(cdNode.asInt(), op, val));
+        }
+        return result;
     }
 
     public static List<StrategyConstraint> parseStrategyConstraints(String json) {

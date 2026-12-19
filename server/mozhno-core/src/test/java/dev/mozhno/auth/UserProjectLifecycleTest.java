@@ -88,23 +88,34 @@ class UserProjectLifecycleTest extends BaseIntegrationTest {
     }
 
     // ══════════════════════════════════════════════════════════════════
-    // Last admin deletion/demotion protection
+    // Last active admin deletion/demotion/suspension protection
     // ══════════════════════════════════════════════════════════════════
 
     @Test
-    void lastAdminWithChildren_cannotBeDeleted() {
+    void soleActiveAdminWithMembers_cannotBeDeleted() {
         User admin = createAdmin("prot-admin@test.com");
         createUser("prot-dev@test.com", "developer", admin.getId(), admin.getProjectId());
 
         dev.mozhno.exception.ConflictException ex = assertThrows(
             dev.mozhno.exception.ConflictException.class,
             () -> userService.delete(admin.getId(), admin.getProjectId()));
-        assertTrue(ex.getMessage().contains("last admin"));
+        assertTrue(ex.getMessage().contains("last active admin"));
         assertNotNull(userRepository.findById(admin.getId()));
     }
 
     @Test
-    void adminWithOtherAdminInGroup_canBeDeleted() {
+    void soleActiveAdminWithNoMembers_cannotBeDeleted() {
+        User admin = createAdmin("prot-solo-admin@test.com");
+
+        dev.mozhno.exception.ConflictException ex = assertThrows(
+            dev.mozhno.exception.ConflictException.class,
+            () -> userService.delete(admin.getId(), admin.getProjectId()));
+        assertTrue(ex.getMessage().contains("last active admin"));
+        assertNotNull(userRepository.findById(admin.getId()));
+    }
+
+    @Test
+    void adminWithOtherActiveAdmin_canBeDeleted() {
         User admin = createAdmin("del-admin@test.com");
         createUser("del-coadmin@test.com", "admin", admin.getId(), admin.getProjectId());
 
@@ -113,15 +124,62 @@ class UserProjectLifecycleTest extends BaseIntegrationTest {
     }
 
     @Test
-    void lastAdminWithChildren_cannotBeDemoted() {
+    void suspendedAdminDoesNotCountAsActiveAdminForDeletion() {
+        User admin = createAdmin("del-susp-admin@test.com");
+        User suspendedAdmin = createUser("del-suspended@test.com", "admin", admin.getId(), admin.getProjectId());
+        suspendedAdmin.setStatus("suspended");
+        userRepository.save(suspendedAdmin);
+
+        dev.mozhno.exception.ConflictException ex = assertThrows(
+            dev.mozhno.exception.ConflictException.class,
+            () -> userService.delete(admin.getId(), admin.getProjectId()));
+        assertTrue(ex.getMessage().contains("last active admin"));
+    }
+
+    @Test
+    void soleActiveAdmin_cannotBeDemoted() {
         User admin = createAdmin("demo-admin@test.com");
         createUser("demo-dev@test.com", "developer", admin.getId(), admin.getProjectId());
 
         var request = new UserUpdateRequest(null, "developer", null, null);
         var ex = assertThrows(dev.mozhno.exception.ConflictException.class,
             () -> userService.update(admin.getId(), request, admin.getProjectId()));
-        assertTrue(ex.getMessage().contains("last admin"));
+        assertTrue(ex.getMessage().contains("last active admin"));
         assertEquals("admin", userRepository.findById(admin.getId()).getRole());
+    }
+
+    @Test
+    void soleActiveAdmin_cannotBeSuspended() {
+        User admin = createAdmin("susp-admin@test.com");
+        createUser("susp-dev@test.com", "developer", admin.getId(), admin.getProjectId());
+
+        var request = new UserUpdateRequest(null, null, "suspended", null);
+        var ex = assertThrows(dev.mozhno.exception.ConflictException.class,
+            () -> userService.update(admin.getId(), request, admin.getProjectId()));
+        assertTrue(ex.getMessage().contains("last active admin"));
+        assertEquals("active", userRepository.findById(admin.getId()).getStatus());
+    }
+
+    @Test
+    void soleActiveAdmin_cannotBeSetInvited() {
+        User admin = createAdmin("invite-admin@test.com");
+        createUser("invite-dev@test.com", "developer", admin.getId(), admin.getProjectId());
+
+        var request = new UserUpdateRequest(null, null, "invited", null);
+        var ex = assertThrows(dev.mozhno.exception.ConflictException.class,
+            () -> userService.update(admin.getId(), request, admin.getProjectId()));
+        assertTrue(ex.getMessage().contains("last active admin"));
+        assertEquals("active", userRepository.findById(admin.getId()).getStatus());
+    }
+
+    @Test
+    void suspendedAdminWithoutOtherAdmins_canBeDeleted() {
+        User admin = createAdmin("stale-admin@test.com");
+        admin.setStatus("suspended");
+        userRepository.save(admin);
+
+        assertDoesNotThrow(() -> userService.delete(admin.getId(), admin.getProjectId()));
+        assertNull(userRepository.findById(admin.getId()));
     }
 
     // ══════════════════════════════════════════════════════════════════

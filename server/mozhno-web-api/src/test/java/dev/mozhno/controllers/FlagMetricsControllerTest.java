@@ -49,14 +49,13 @@ class FlagMetricsControllerTest extends BaseIntegrationTest {
             .build();
         objectMapper = new ObjectMapper();
 
-        jdbcTemplate.update(
-            "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-            "metrics-test@test.com", passwordEncoder.encode("secret"), "admin", "active");
-
         Project p = new Project();
         p.setName("Metrics Test Project");
         projectId = projectRepository.save(p).getId();
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, "metrics-test@test.com");
+
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "metrics-test@test.com", passwordEncoder.encode("secret"), "admin", "active", projectId);
 
         Environment env = new Environment();
         env.setName("production");

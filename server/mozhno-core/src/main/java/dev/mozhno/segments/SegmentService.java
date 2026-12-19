@@ -66,7 +66,7 @@ public class SegmentService {
     public Segment create(SegmentRequest request) {
         QuotaValidator.check(quotaSpi.canCreateSegment(request.getProjectId()));
 
-        validateContextValues(request);
+        validateContextValues(request, request.getProjectId());
 
         Segment segment = new Segment();
         segment.setProjectId(request.getProjectId());
@@ -100,7 +100,7 @@ public class SegmentService {
         if (request.getIcon() != null) segment.setIcon(request.getIcon());
         if (request.getColor() != null) segment.setColor(request.getColor());
 
-        validateContextValues(request);
+        validateContextValues(request, segment.getProjectId());
 
         Segment saved = segmentRepository.save(segment);
 
@@ -124,6 +124,11 @@ public class SegmentService {
             segment = segmentRepository.findById(id);
         }
         if (segment == null) throw new NotFoundException("Segment", id);
+        int usage = segmentRepository.countFlagsBySegmentIds(java.util.List.of(id)).getOrDefault(id, 0);
+        if (usage > 0) {
+            throw new BadRequestException(
+                "Cannot delete segment: it is used by " + usage + " flag(s)");
+        }
         segmentContextRepository.deleteBySegmentId(id);
         int deleted = segmentRepository.deleteById(id, projectId);
         if (deleted == 0) throw new NotFoundException("Segment", id);
@@ -144,23 +149,31 @@ public class SegmentService {
         return segmentRepository.countFlagsBySegmentIds(segmentIds);
     }
 
-    private void validateContextValues(SegmentRequest request) {
+    private void validateContextValues(SegmentRequest request, Integer projectId) {
         if (request.getContext() == null || request.getContext().isEmpty()) {
             throw new BadRequestException("At least one targeting condition is required");
         }
 
         List<SegmentRequest.ContextEntry> entries = request.getContext();
+        java.util.Set<Integer> contextDefIds = new java.util.LinkedHashSet<>();
         for (int i = 0; i < entries.size(); i++) {
             SegmentRequest.ContextEntry entry = entries.get(i);
             String label = "Constraint #" + (i + 1);
+            if (entry.getContextDefinitionId() == null) {
+                throw new BadRequestException(label + ": contextDefinitionId is required");
+            }
             String operator = entry.getOperator();
             if (operator == null || operator.isBlank()) {
                 throw new BadRequestException(label + ": operator is required");
+            }
+            if (Operator.fromValue(operator) == null) {
+                throw new BadRequestException(label + ": unknown operator '" + operator + "'");
             }
             String values = entry.getContextValues();
             if (values == null || values.isBlank()) {
                 throw new BadRequestException(label + ": values are required");
             }
+            contextDefIds.add(entry.getContextDefinitionId());
             if (Operator.isMulti(operator)) continue;
             long nonEmptyCount = Arrays.stream(values.split(","))
                 .map(String::trim)
@@ -173,6 +186,8 @@ public class SegmentService {
             }
         }
 
+        contextService.validateDefinitionsInProject(contextDefIds, projectId);
+
         Map<Integer, String> valuesByDefId = new HashMap<>();
         for (SegmentRequest.ContextEntry entry : request.getContext()) {
             if (entry.getContextValues() != null && !entry.getContextValues().isBlank()) {
@@ -180,6 +195,6 @@ public class SegmentService {
                     (a, b) -> a + ", " + b);
             }
         }
-        contextService.validateStrictValues(valuesByDefId);
+        contextService.validateStrictValues(valuesByDefId, projectId);
     }
 }

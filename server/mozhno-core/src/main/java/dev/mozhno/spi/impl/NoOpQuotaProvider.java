@@ -8,8 +8,9 @@ import dev.mozhno.spi.QuotaSpi;
  * creation without limits.
  *
  * <p>This is the community-edition quota provider. All quota checks return
- * {@link Allowed} unconditionally, and the default audit retention period is
- * 365 days. Licensed editions may replace this with a provider that enforces
+ * {@link Allowed} unconditionally. Audit retention is governed by the
+ * {@code mozhno.audit.retention-days} setting (this provider imposes no cap).
+ * Licensed editions may replace this with a provider that enforces
  * tier-based limits on flags, segments, contexts, users, and API keys.
  */
 @Component
@@ -94,15 +95,16 @@ public class NoOpQuotaProvider implements QuotaSpi {
     }
 
     /**
-     * Returns the number of days audit records are retained.
+     * Returns the maximum number of days audit records may be retained.
      *
      * @param projectId the project identifier
-     * @return {@code 365} days of audit retention by default
-     * @implNote The OSS implementation returns a fixed 365-day retention
-     *           period for all projects.
+     * @return {@link Integer#MAX_VALUE} — the OSS edition imposes no quota cap;
+     *         the actual retention comes from {@code mozhno.audit.retention-days}
+     * @implNote Licensed editions may return a smaller cap that overrides the
+     *           configured retention.
      */
     @Override
     public int getAuditRetentionDays(Integer projectId) {
-        return 365;
+        return Integer.MAX_VALUE;
     }
 }

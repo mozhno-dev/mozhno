@@ -192,12 +192,55 @@ public class CustomWebhookService {
             || addr.isMulticastAddress()) {
             return false;
         }
-        if (addr instanceof java.net.Inet6Address) {
-            byte[] ip = addr.getAddress();
-            if (ip.length >= 16
-                && ip[10] == (byte) 0xff
-                && ip[11] == (byte) 0xff
-                && ip[12] == 127) {
+        byte[] ip = addr.getAddress();
+        if (ip.length == 4) {
+            int first = ip[0] & 0xFF;
+            int second = ip[1] & 0xFF;
+            // 0.0.0.0/8, 100.64.0.0/10 (CGNAT), 192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4
+            // (reserved, includes limited broadcast 255.255.255.255)
+            if (first == 0
+                || (first == 100 && second >= 64 && second <= 127)
+                || (first == 192 && second == 0 && (ip[2] & 0xFF) == 0)
+                || (first == 198 && (second == 18 || second == 19))
+                || (first & 0xF0) == 0xF0) {
+                return false;
+            }
+        } else if (ip.length == 16) {
+            int first = ip[0] & 0xFF;
+            // fc00::/7 (unique local), fec0::/10 (deprecated site local)
+            if ((first & 0xFE) == 0xFC) {
+                return false;
+            }
+            // IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) are checked as IPv4.
+            if (ip[10] == (byte) 0xff && ip[11] == (byte) 0xff) {
+                try {
+                    byte[] v4 = new byte[]{ip[12], ip[13], ip[14], ip[15]};
+                    return isPublicAddress(InetAddress.getByAddress(v4));
+                } catch (UnknownHostException e) {
+                    return false;
+                }
+            }
+            // 6to4 (2002::/16)
+            if (first == 0x20 && (ip[1] & 0xFF) == 0x02) {
+                return false;
+            }
+            // Teredo (2001:0000::/32)
+            if (first == 0x20 && (ip[1] & 0xFF) == 0x01 && ip[2] == 0 && ip[3] == 0) {
+                return false;
+            }
+            // NAT64 well-known prefix (64:ff9b::/96)
+            if (ip[0] == 0x00 && (ip[1] & 0xFF) == 0x64 && (ip[2] & 0xFF) == 0xFF && (ip[3] & 0xFF) == 0x9B) {
+                return false;
+            }
+            // IPv4-compatible IPv6 (::/96) can embed private IPv4 addresses.
+            boolean leadingZero = true;
+            for (int i = 0; i < 12; i++) {
+                if (ip[i] != 0) {
+                    leadingZero = false;
+                    break;
+                }
+            }
+            if (leadingZero) {
                 return false;
             }
         }

@@ -7,6 +7,7 @@ import dev.mozhno.contexts.ContextDefinition;
 import dev.mozhno.contexts.ContextDefinitionRepository;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import dev.mozhno.flags.Flag;
 import dev.mozhno.flags.FlagRepository;
 import dev.mozhno.flags.FlagWithStrategy;
@@ -28,7 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static dev.mozhno.client.FlagConstraintParser.parseStrategyConstraints;
+import static dev.mozhno.client.FlagConstraintParser.parseStrategyConstraintsStrict;
 
 @Service
 public class ClientFlagService {
@@ -69,6 +70,8 @@ public class ClientFlagService {
         List<Integer> strategyIds = new ArrayList<>();
         List<Integer> segmentIds = new ArrayList<>();
         Set<Integer> contextDefIds = new LinkedHashSet<>();
+        Set<Integer> invalidStrategyIds = new HashSet<>();
+        Map<Integer, List<FlagConstraintParser.StrategyConstraint>> constraintsByStrategy = new LinkedHashMap<>();
         for (FlagWithStrategy fws : flags) {
             FlagStrategy s = fws.strategy();
             if (s != null) {
@@ -76,10 +79,17 @@ public class ClientFlagService {
                 if (s.getSegmentIds() != null) {
                     segmentIds.addAll(s.getSegmentIds());
                 }
-                if (s.getContextValuesJson() != null) {
-                    List<FlagConstraintParser.StrategyConstraint> parsed = parseStrategyConstraints(s.getContextValuesJson());
-                    for (FlagConstraintParser.StrategyConstraint sc : parsed) {
-                        contextDefIds.add(sc.cd());
+                if (s.getContextValuesJson() != null && !s.getContextValuesJson().isBlank()) {
+                    try {
+                        List<FlagConstraintParser.StrategyConstraint> parsed =
+                            parseStrategyConstraintsStrict(s.getContextValuesJson());
+                        constraintsByStrategy.put(s.getId(), parsed);
+                        for (FlagConstraintParser.StrategyConstraint sc : parsed) {
+                            contextDefIds.add(sc.cd());
+                        }
+                    } catch (IllegalArgumentException e) {
+                        // Malformed constraints must never be exported as an unconstrained rollout.
+                        invalidStrategyIds.add(s.getId());
                     }
                 }
             }
@@ -89,7 +99,8 @@ public class ClientFlagService {
 
         Map<Integer, List<SegmentContextWithName>> segmentContextsMap;
         if (!segmentIds.isEmpty()) {
-            List<SegmentContextWithName> allContexts = segmentContextRepository.findContextsBySegmentIds(segmentIds);
+            List<SegmentContextWithName> allContexts =
+                segmentContextRepository.findContextsBySegmentIdsAndProjectId(segmentIds, projectId);
             segmentContextsMap = new LinkedHashMap<>();
             for (SegmentContextWithName ctx : allContexts) {
                 segmentContextsMap.computeIfAbsent(ctx.getSegmentId(), k -> new ArrayList<>()).add(ctx);
@@ -98,12 +109,14 @@ public class ClientFlagService {
             segmentContextsMap = Collections.emptyMap();
         }
 
-        Map<Integer, ContextDefinition> contextDefMap = contextDefinitionRepository.findByIds(contextDefIds);
+        Map<Integer, ContextDefinition> contextDefMap =
+            contextDefinitionRepository.findByIdsAndProjectId(contextDefIds, projectId);
 
         return flags.stream().map(fws -> {
             Flag flag = fws.flag();
             FlagStrategy s = fws.strategy();
 
+            boolean failClosed = s != null && invalidStrategyIds.contains(s.getId());
             List<ClientFlagResponse.Segment> segmentList = null;
             Map<String, ConstraintMerge> constraintsMerged = new LinkedHashMap<>();
 
@@ -112,6 +125,10 @@ public class ClientFlagService {
                     segmentList = new ArrayList<>();
                     for (Integer segId : s.getSegmentIds()) {
                         List<SegmentContextWithName> segContexts = segmentContextsMap.getOrDefault(segId, Collections.emptyList());
+                        if (segContexts.isEmpty()) {
+                            // Missing/foreign segment data cannot be serialized safely.
+                            failClosed = true;
+                        }
                         List<ClientFlagResponse.Constraint> segConstraints = new ArrayList<>();
                         for (SegmentContextWithName sc : segContexts) {
                             segConstraints.add(new ClientFlagResponse.Constraint(
@@ -127,16 +144,19 @@ public class ClientFlagService {
                     }
                 }
 
-                if (s.getContextValuesJson() != null) {
-                    List<FlagConstraintParser.StrategyConstraint> parsed = parseStrategyConstraints(s.getContextValuesJson());
-                    for (FlagConstraintParser.StrategyConstraint sc : parsed) {
-                        ContextDefinition cd = contextDefMap.getOrDefault(sc.cd(), null);
-                        String fieldName = cd != null ? cd.getContextKey() : String.valueOf(sc.cd());
-                        String ctxType = ContextType.fromValue(cd != null ? cd.getContextType() : null).getValue();
-                        String key = fieldName + "|" + sc.op();
-                        constraintsMerged.computeIfAbsent(key, k -> new ConstraintMerge(fieldName, sc.op(), ctxType))
-                                .values.add(sc.val());
+                List<FlagConstraintParser.StrategyConstraint> parsed =
+                    constraintsByStrategy.getOrDefault(s.getId(), Collections.emptyList());
+                for (FlagConstraintParser.StrategyConstraint sc : parsed) {
+                    ContextDefinition cd = contextDefMap.getOrDefault(sc.cd(), null);
+                    if (cd == null) {
+                        failClosed = true;
+                        continue;
                     }
+                    String fieldName = cd.getContextKey();
+                    String ctxType = ContextType.fromValue(cd.getContextType()).getValue();
+                    String key = fieldName + "|" + sc.op();
+                    constraintsMerged.computeIfAbsent(key, k -> new ConstraintMerge(fieldName, sc.op(), ctxType))
+                            .values.add(sc.val());
                 }
             }
 
@@ -150,7 +170,12 @@ public class ClientFlagService {
                 }
             }
 
-            return new ClientFlagResponse(flag, s, constraints, segmentList);
+            ClientFlagResponse response = new ClientFlagResponse(flag, s, constraints, segmentList);
+            if (failClosed) {
+                response.setEnabled(false);
+                response.setActivation(null);
+            }
+            return response;
         }).toList();
     }
 
@@ -164,6 +189,8 @@ public class ClientFlagService {
         List<Integer> strategyIds = new ArrayList<>();
         List<Integer> segmentIds = new ArrayList<>();
         Set<Integer> contextDefIds = new LinkedHashSet<>();
+        Set<Integer> invalidStrategyIds = new HashSet<>();
+        Map<Integer, List<FlagConstraintParser.StrategyConstraint>> constraintsByStrategy = new LinkedHashMap<>();
         for (FlagWithStrategy fws : flags) {
             FlagStrategy s = fws.strategy();
             if (s != null) {
@@ -171,10 +198,16 @@ public class ClientFlagService {
                 if (s.getSegmentIds() != null) {
                     segmentIds.addAll(s.getSegmentIds());
                 }
-                if (s.getContextValuesJson() != null) {
-                    List<FlagConstraintParser.StrategyConstraint> parsed = parseStrategyConstraints(s.getContextValuesJson());
-                    for (FlagConstraintParser.StrategyConstraint sc : parsed) {
-                        contextDefIds.add(sc.cd());
+                if (s.getContextValuesJson() != null && !s.getContextValuesJson().isBlank()) {
+                    try {
+                        List<FlagConstraintParser.StrategyConstraint> parsed =
+                            parseStrategyConstraintsStrict(s.getContextValuesJson());
+                        constraintsByStrategy.put(s.getId(), parsed);
+                        for (FlagConstraintParser.StrategyConstraint sc : parsed) {
+                            contextDefIds.add(sc.cd());
+                        }
+                    } catch (IllegalArgumentException e) {
+                        invalidStrategyIds.add(s.getId());
                     }
                 }
             }
@@ -184,7 +217,8 @@ public class ClientFlagService {
 
         Map<Integer, List<SegmentContextWithName>> segmentContextsMap;
         if (!segmentIds.isEmpty()) {
-            List<SegmentContextWithName> allContexts = segmentContextRepository.findContextsBySegmentIds(segmentIds);
+            List<SegmentContextWithName> allContexts =
+                segmentContextRepository.findContextsBySegmentIdsAndProjectId(segmentIds, projectId);
             segmentContextsMap = new LinkedHashMap<>();
             for (SegmentContextWithName ctx : allContexts) {
                 segmentContextsMap.computeIfAbsent(ctx.getSegmentId(), k -> new ArrayList<>()).add(ctx);
@@ -193,14 +227,42 @@ public class ClientFlagService {
             segmentContextsMap = Collections.emptyMap();
         }
 
-        Map<Integer, ContextDefinition> contextDefMap = contextDefinitionRepository.findByIds(contextDefIds);
+        Map<Integer, ContextDefinition> contextDefMap =
+            contextDefinitionRepository.findByIdsAndProjectId(contextDefIds, projectId);
 
         List<ClientEvaluateResponse.ToggleResult> results = new ArrayList<>();
         for (FlagWithStrategy fws : flags) {
             if (requestedSet != null && !requestedSet.contains(fws.flag().getKey())) {
                 continue;
             }
-            boolean enabled = evaluator.evaluateFlag(fws.flag(), fws.strategy(), context, segmentContextsMap, contextDefMap);
+            FlagStrategy s = fws.strategy();
+            if (s != null) {
+                if (invalidStrategyIds.contains(s.getId())) {
+                    continue;
+                }
+                boolean unresolved = false;
+                if (s.getSegmentIds() != null) {
+                    for (Integer segId : s.getSegmentIds()) {
+                        if (segmentContextsMap.getOrDefault(segId, Collections.emptyList()).isEmpty()) {
+                            unresolved = true;
+                            break;
+                        }
+                    }
+                }
+                if (!unresolved) {
+                    for (FlagConstraintParser.StrategyConstraint sc
+                            : constraintsByStrategy.getOrDefault(s.getId(), Collections.emptyList())) {
+                        if (!contextDefMap.containsKey(sc.cd())) {
+                            unresolved = true;
+                            break;
+                        }
+                    }
+                }
+                if (unresolved) {
+                    continue;
+                }
+            }
+            boolean enabled = evaluator.evaluateFlag(fws.flag(), s, context, segmentContextsMap, contextDefMap);
             asyncMetricRecorder.recordEvaluation(projectId, fws.flag().getId(), environmentId, enabled, clientInstanceId);
 
             if (enabled) {
@@ -214,28 +276,47 @@ public class ClientFlagService {
         return results;
     }
 
+    @Transactional
     public void recordMetrics(Integer projectId, Integer environmentId, ClientMetricsRequest request, Long clientInstanceId) {
         if (request.getEvaluations() == null) return;
         if (request.getEvaluations().size() > clientProperties.getMaxMetricsBatchSize()) {
             throw new BadRequestException(
                 "Metrics batch size exceeds limit: " + clientProperties.getMaxMetricsBatchSize());
         }
-        Set<String> keys = request.getEvaluations().keySet();
+        // Validate the entire batch before touching the database so a bad entry
+        // cannot leave partially persisted metrics behind.
+        Map<String, int[]> validated = new LinkedHashMap<>();
+        for (Map.Entry<String, ClientMetricsRequest.EvalCount> entry : request.getEvaluations().entrySet()) {
+            ClientMetricsRequest.EvalCount ec = entry.getValue();
+            if (ec == null) {
+                throw new BadRequestException("Invalid metrics entry for flag '" + entry.getKey() + "'");
+            }
+            if (ec.getTrueCount() < 0 || ec.getFalseCount() < 0) {
+                throw new BadRequestException("Evaluation counts must not be negative for flag '" + entry.getKey() + "'");
+            }
+            int t = (int) Math.min(ec.getTrueCount(), Integer.MAX_VALUE);
+            int f = (int) Math.min(ec.getFalseCount(), Integer.MAX_VALUE);
+            validated.put(entry.getKey(), new int[]{t, f});
+        }
+        Set<String> keys = validated.keySet();
         List<Flag> foundFlags = flagRepository.findByProjectIdAndKeys(projectId, keys);
         Map<String, Flag> flagByKey = new LinkedHashMap<>();
         for (Flag flag : foundFlags) {
             flagByKey.put(flag.getKey(), flag);
         }
-        for (Map.Entry<String, ClientMetricsRequest.EvalCount> entry : request.getEvaluations().entrySet()) {
+        List<PendingMetric> pending = new ArrayList<>();
+        for (Map.Entry<String, int[]> entry : validated.entrySet()) {
             Flag flag = flagByKey.get(entry.getKey());
             if (flag != null) {
-                ClientMetricsRequest.EvalCount ec = entry.getValue();
-                int t = (int) Math.min(ec.getTrueCount(), Integer.MAX_VALUE);
-                int f = (int) Math.min(ec.getFalseCount(), Integer.MAX_VALUE);
-                flagMetricRepository.recordEvaluations(projectId, flag.getId(), environmentId, t, f, clientInstanceId);
+                pending.add(new PendingMetric(flag.getId(), entry.getValue()[0], entry.getValue()[1]));
             }
         }
+        for (PendingMetric pm : pending) {
+            flagMetricRepository.recordEvaluations(projectId, pm.flagId(), environmentId, pm.trueCount(), pm.falseCount(), clientInstanceId);
+        }
     }
+
+    private record PendingMetric(Integer flagId, int trueCount, int falseCount) {}
 
     private static class ConstraintMerge {
         final String fieldName;

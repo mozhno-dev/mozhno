@@ -28,6 +28,7 @@ import dev.mozhno.spi.impl.DelegatingAuthenticationFilter;
 import dev.mozhno.auth.AuthProperties;
 import dev.mozhno.auth.UserRepository;
 import dev.mozhno.logging.LoggingMdcFilter;
+import dev.mozhno.settings.ProjectSettingsRepository;
 
 import java.io.IOException;
 import java.util.List;
@@ -43,17 +44,20 @@ public class SecurityConfig {
     private final SecurityProperties securityProperties;
     private final UserRepository userRepository;
     private final AuthProperties authProperties;
+    private final ProjectSettingsRepository projectSettingsRepository;
 
     public SecurityConfig(List<AuthenticationProviderSpi> authProviders,
                           RateLimitProperties rateLimitProperties,
                           SecurityProperties securityProperties,
                           UserRepository userRepository,
-                          AuthProperties authProperties) {
+                          AuthProperties authProperties,
+                          ProjectSettingsRepository projectSettingsRepository) {
         this.authProviders = authProviders;
         this.rateLimitProperties = rateLimitProperties;
         this.securityProperties = securityProperties;
         this.userRepository = userRepository;
         this.authProperties = authProperties;
+        this.projectSettingsRepository = projectSettingsRepository;
     }
 
     @Bean
@@ -128,19 +132,22 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/auth/forgot-password").permitAll()
                 .requestMatchers("/api/v1/auth/reset-password").permitAll()
                 .requestMatchers("/api/v1/auth/accept-invite").permitAll()
-                .requestMatchers("/api/v1/auth/me").authenticated()
-                .requestMatchers(HttpMethod.GET, "/api/v1/projects/logo").authenticated()
-                .requestMatchers(HttpMethod.GET, "/api/v1/users/*/avatar").authenticated()
+                .requestMatchers("/api/v1/auth/me").hasAnyRole("ADMIN", "DEVELOPER", "VIEWER")
+                .requestMatchers(HttpMethod.GET, "/api/v1/projects/logo").hasAnyRole("ADMIN", "DEVELOPER", "VIEWER")
+                .requestMatchers(HttpMethod.GET, "/api/v1/users/*/avatar").hasAnyRole("ADMIN", "DEVELOPER", "VIEWER")
                 .requestMatchers("/api/v1/**").hasAnyRole("ADMIN", "DEVELOPER", "VIEWER")
                 .requestMatchers("/index.html", "/assets/**", "/favicon*", "/logo*.svg", "/manifest.json").permitAll()
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
                 .anyRequest().denyAll()
             )
-            .addFilterBefore(new RateLimitFilter(rateLimitProperties.isEnabled(), rateLimitProperties), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(new LoggingMdcFilter(), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(new DelegatingAuthenticationFilter(authProviders), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(new UserActivityFilter(userRepository, authProperties), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(spaForwardFilter(), UsernamePasswordAuthenticationFilter.class);
+            // Authentication must run first so that MDC fields, rate-limit buckets and
+            // user-activity tracking observe the authenticated principal. Chaining with
+            // addFilterAfter gives each filter a distinct, strictly increasing order.
+            .addFilterBefore(new DelegatingAuthenticationFilter(authProviders, projectSettingsRepository), UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(new LoggingMdcFilter(), DelegatingAuthenticationFilter.class)
+            .addFilterAfter(new RateLimitFilter(rateLimitProperties.isEnabled(), rateLimitProperties), LoggingMdcFilter.class)
+            .addFilterAfter(new UserActivityFilter(userRepository, authProperties), RateLimitFilter.class)
+            .addFilterAfter(spaForwardFilter(), UserActivityFilter.class);
 
         return http.build();
     }
@@ -150,8 +157,7 @@ public class SecurityConfig {
         ".woff", ".woff2", ".ttf", ".eot", ".map", ".json", ".xml", ".txt", ".webp"
     );
 
-    @Bean
-    public OncePerRequestFilter spaForwardFilter() {
+    private OncePerRequestFilter spaForwardFilter() {
         return new OncePerRequestFilter() {
             @Override
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)

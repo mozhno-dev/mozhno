@@ -31,12 +31,14 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final DomainEventPublisher events;
+    private final RefreshTokenService refreshTokenService;
 
     public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder,
-                       DomainEventPublisher events) {
+                       DomainEventPublisher events, RefreshTokenService refreshTokenService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.events = events;
+        this.refreshTokenService = refreshTokenService;
     }
 
     /**
@@ -69,6 +71,11 @@ public class UserService {
      * Updates an existing user. Only non-null fields in the request are applied.
      * Email and name are immutable after account creation — set at invite acceptance.
      *
+     * <p>Role changes and status transitions away from {@code active} revoke the user's
+     * refresh tokens so the next {@code /refresh} fails and fresh claims are required.
+     * The already-issued access token remains valid until it expires (bounded by the
+     * configured access token TTL, 15 minutes by default).</p>
+     *
      * @param id        user id
      * @param request   update payload (partial)
      * @param projectId owning project id
@@ -78,20 +85,34 @@ public class UserService {
     @Transactional
     public UserDto update(Integer id, UserUpdateRequest request, Integer projectId) {
         User user = requireUserInProject(id, projectId);
+        boolean passwordChanged = false;
         if (request.password() != null) {
             PasswordValidator.validate(request.password(), user.getEmail());
             user.setPasswordHash(passwordEncoder.encode(request.password()));
+            passwordChanged = true;
         }
+        boolean roleChanged = false;
+        boolean statusDeactivated = false;
         if (request.role() != null) {
             if ("admin".equals(user.getRole()) && !"admin".equals(request.role())) {
-                ensureGroupHasOtherAdmin(user);
+                ensureProjectHasOtherAdmin(user, projectId);
             }
+            roleChanged = !request.role().equals(user.getRole());
             user.setRole(request.role());
         }
-        if (request.status() != null) user.setStatus(request.status());
+        if (request.status() != null) {
+            if (!"active".equals(request.status()) && !request.status().equals(user.getStatus())) {
+                ensureProjectHasOtherAdmin(user, projectId);
+                statusDeactivated = true;
+            }
+            user.setStatus(request.status());
+        }
         if (request.locale() != null) user.setLocale(request.locale());
         User saved = userRepository.save(user);
-        events.publish(DomainEvent.of(null, "user.updated", "user",
+        if (passwordChanged || roleChanged || statusDeactivated) {
+            refreshTokenService.revokeAllForUser(saved.getId());
+        }
+        events.publish(DomainEvent.of(projectId, "user.updated", "user",
             saved.getId(), saved.getEmail(), "Role: " + saved.getRole() + ", Status: " + saved.getStatus()));
         return toDto(saved);
     }
@@ -106,12 +127,10 @@ public class UserService {
     @Transactional
     public void delete(Integer id, Integer projectId) {
         User user = requireUserInProject(id, projectId);
-        if ("admin".equals(user.getRole())) {
-            ensureGroupHasOtherAdmin(user);
-        }
+        ensureProjectHasOtherAdmin(user, projectId);
         String email = user.getEmail();
         userRepository.delete(id);
-        events.publish(DomainEvent.of(null, "user.deleted", "user",
+        events.publish(DomainEvent.of(projectId, "user.deleted", "user",
             id, email, "User deleted"));
     }
 
@@ -152,6 +171,9 @@ public class UserService {
                 "IMAGE_READ_ERROR",
                 "Failed to read image");
         }
+        if (dims[0] <= 0 || dims[1] <= 0) {
+            throw new BadRequestException("IMAGE_READ_ERROR", "Failed to read image");
+        }
         long pixels = (long) dims[0] * (long) dims[1];
         if (pixels > MAX_AVATAR_PIXELS) {
             throw new BadRequestException(
@@ -161,7 +183,7 @@ public class UserService {
         userRepository.updateAvatarData(id, bytes);
         user.setAvatar("blob" + MediaTypeUtils.extensionFor(type));
         User saved = userRepository.save(user);
-        events.publish(DomainEvent.of(null, "user.avatar_updated", "user",
+        events.publish(DomainEvent.of(projectId, "user.avatar_updated", "user",
             saved.getId(), saved.getEmail(), "Avatar updated"));
         return toDto(saved);
     }
@@ -196,14 +218,22 @@ public class UserService {
         return new UserDto(user.getId(), user.getEmail(), user.getName(), user.getRole(), user.getStatus(), user.getAvatar(), user.getLocale(), user.getCreatedAt(), user.getLastActiveAt());
     }
 
-    private void ensureGroupHasOtherAdmin(User user) {
-        int children = userRepository.countByCreatedBy(user.getId());
-        if (children > 0) {
-            int otherAdmins = userRepository.countAdminsCreatedBy(user.getId(), user.getId());
-            if (otherAdmins == 0) {
-                throw new ConflictException(
-                    "Cannot remove the last admin from a group that has members. Promote another member to admin first.");
-            }
+    /**
+     * Enforces the project-wide «at least one active admin» invariant: an active admin cannot
+     * be removed, demoted or deactivated when no other active admin remains in the project.
+     * No-op for users who are not an active admin.
+     *
+     * <p>Locks the project row before counting so concurrent admin mutations are serialized
+     * and cannot both pass the check (write skew under READ COMMITTED).</p>
+     */
+    private void ensureProjectHasOtherAdmin(User user, Integer projectId) {
+        if (!"admin".equals(user.getRole()) || !"active".equals(user.getStatus())) {
+            return;
+        }
+        userRepository.lockProjectForUpdate(projectId);
+        if (userRepository.countActiveAdminsByProjectId(projectId, user.getId()) == 0) {
+            throw new ConflictException(
+                "Cannot remove/suspend the last active admin of the project. Promote another member to admin first.");
         }
     }
 }

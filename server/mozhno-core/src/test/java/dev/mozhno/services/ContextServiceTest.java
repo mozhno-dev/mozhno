@@ -123,6 +123,10 @@ class ContextServiceTest {
 
     @Test
     void deleteDefinition_shouldThrowWhenUsedBySegments() {
+        ContextDefinition def = new ContextDefinition();
+        def.setId(1);
+        def.setProjectId(1);
+        when(contextDefinitionRepository.findById(1)).thenReturn(def);
         when(segmentContextRepository.existsByContextDefinitionId(1)).thenReturn(true);
 
         RuntimeException ex = assertThrows(RuntimeException.class, () -> contextService.deleteDefinition(1, null));
@@ -244,14 +248,16 @@ class ContextServiceTest {
     }
 
     @Test
-    void validateStrictValues_strictWithEmptyWhitelist_shouldPass() {
+    void validateStrictValues_strictWithEmptyWhitelist_shouldFailClosed() {
         ContextDefinition def = new ContextDefinition();
         def.setId(1);
+        def.setName("country");
         def.setStrict(true);
         when(contextDefinitionRepository.findById(1)).thenReturn(def);
         when(contextValueRepository.findByContextDefinitionId(1)).thenReturn(List.of());
 
-        assertDoesNotThrow(() -> contextService.validateStrictValues(1, "anything"));
+        assertThrows(dev.mozhno.exception.BadRequestException.class,
+            () -> contextService.validateStrictValues(1, "anything"));
     }
 
     @Test

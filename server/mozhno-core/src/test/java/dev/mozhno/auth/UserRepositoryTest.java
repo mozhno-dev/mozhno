@@ -1,5 +1,6 @@
 package dev.mozhno.auth;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import dev.mozhno.BaseIntegrationTest;
 import dev.mozhno.apikeys.ApiKeyRepository;
@@ -18,9 +19,18 @@ class UserRepositoryTest extends BaseIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
+    private Integer projectId;
+
+    @BeforeEach
+    void createDefaultProject() {
+        Project p = new Project();
+        p.setName("Default Test Project");
+        projectId = projectRepository.save(p).getId();
+    }
+
     @Test
     void findByEmail_shouldReturnUser() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('test@example.com', 'hash123', 'admin')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, project_id) VALUES ('test@example.com', 'hash123', 'admin', " + projectId + ")");
 
         User user = userRepository.findByEmail("test@example.com");
 
@@ -39,7 +49,7 @@ class UserRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void findById_shouldReturnUser() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('byid@example.com', 'hash', 'developer')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, project_id) VALUES ('byid@example.com', 'hash', 'developer', " + projectId + ")");
         Integer id = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'byid@example.com'", Integer.class);
 
         User user = userRepository.findById(id);
@@ -57,7 +67,7 @@ class UserRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void existsByEmail_shouldReturnTrue() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('exists@example.com', 'hash', 'viewer')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, project_id) VALUES ('exists@example.com', 'hash', 'viewer', " + projectId + ")");
         assertTrue(userRepository.existsByEmail("exists@example.com"));
     }
 
@@ -68,8 +78,8 @@ class UserRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void findAllByIds_shouldReturnUsers() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role) VALUES ('a@test.com', 'h1', 'Alice', 'admin')");
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role) VALUES ('b@test.com', 'h2', 'Bob', 'developer')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role, project_id) VALUES ('a@test.com', 'h1', 'Alice', 'admin', " + projectId + ")");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role, project_id) VALUES ('b@test.com', 'h2', 'Bob', 'developer', " + projectId + ")");
         Integer id1 = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'a@test.com'", Integer.class);
         Integer id2 = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'b@test.com'", Integer.class);
 
@@ -94,7 +104,7 @@ class UserRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void findAllByIds_shouldReturnOnlyMatchingUsers() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role) VALUES ('match@test.com', 'h1', 'Match', 'admin')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role, project_id) VALUES ('match@test.com', 'h1', 'Match', 'admin', " + projectId + ")");
         Integer id = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'match@test.com'", Integer.class);
 
         List<User> result = userRepository.findAllByIds(List.of(id, 99999));
@@ -105,7 +115,7 @@ class UserRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void save_shouldPersistAndReadBackCreatedBy() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('by-creator@test.com', 'h1', 'admin')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, project_id) VALUES ('by-creator@test.com', 'h1', 'admin', " + projectId + ")");
         Integer creatorId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'by-creator@test.com'", Integer.class);
 
         User child = new User();
@@ -116,6 +126,7 @@ class UserRepositoryTest extends BaseIntegrationTest {
         child.setStatus("active");
         child.setLocale("en");
         child.setCreatedBy(creatorId);
+        child.setProjectId(projectId);
 
         User saved = userRepository.save(child);
         assertNotNull(saved.getId());
@@ -144,7 +155,6 @@ class UserRepositoryTest extends BaseIntegrationTest {
         jdbcTemplate.update(
             "INSERT INTO users (email, password_hash, role, project_id) VALUES (?, ?, ?, ?)",
             "count-c@test.com", "h3", "viewer", otherProjectId);
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('count-none@test.com', 'h4', 'viewer')");
 
         assertEquals(2, userRepository.countByProjectId(projectId));
         assertEquals(1, userRepository.countByProjectId(otherProjectId));
@@ -152,31 +162,43 @@ class UserRepositoryTest extends BaseIntegrationTest {
     }
 
     @Test
-    void countAdminsCreatedBy_shouldReturnCorrectCount() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('cnt-parent@test.com', 'h1', 'admin')");
-        Integer parentId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'cnt-parent@test.com'", Integer.class);
+    void countActiveAdminsByProjectId_shouldCountOnlyActiveAdminsOfProjectExcludingUser() {
+        Project project = new Project();
+        project.setName("Admin Count Project");
+        Integer projectId = projectRepository.save(project).getId();
 
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, created_by) VALUES ('cnt-child-a@test.com', 'h2', 'admin', " + parentId + ")");
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, created_by) VALUES ('cnt-child-d@test.com', 'h3', 'developer', " + parentId + ")");
+        Project other = new Project();
+        other.setName("Other Admin Count Project");
+        Integer otherProjectId = projectRepository.save(other).getId();
 
-        int count = userRepository.countAdminsCreatedBy(parentId, parentId);
-        assertEquals(1, count);
-    }
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "admins-active-a@test.com", "h1", "admin", "active", projectId);
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "admins-active-b@test.com", "h2", "admin", "active", projectId);
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "admins-suspended@test.com", "h3", "admin", "suspended", projectId);
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "admins-developer@test.com", "h4", "developer", "active", projectId);
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "admins-other-project@test.com", "h5", "admin", "active", otherProjectId);
 
-    @Test
-    void countByCreatedBy_shouldReturnCorrectCount() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('by-boss@test.com', 'h1', 'admin')");
-        Integer bossId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'by-boss@test.com'", Integer.class);
+        Integer excludedId = jdbcTemplate.queryForObject(
+            "SELECT id FROM users WHERE email = 'admins-active-b@test.com'", Integer.class);
 
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, created_by) VALUES ('by-sub1@test.com', 'h2', 'developer', " + bossId + ")");
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, created_by) VALUES ('by-sub2@test.com', 'h3', 'viewer', " + bossId + ")");
-
-        assertEquals(2, userRepository.countByCreatedBy(bossId));
+        assertEquals(1, userRepository.countActiveAdminsByProjectId(projectId, excludedId));
+        assertEquals(2, userRepository.countActiveAdminsByProjectId(projectId, -1));
+        assertEquals(1, userRepository.countActiveAdminsByProjectId(otherProjectId, -1));
+        assertEquals(0, userRepository.countActiveAdminsByProjectId(99999, -1));
     }
 
     @Test
     void touchActivity_whenNeverActive_setsTimestamp() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('touch-new@test.com', 'h', 'admin')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, project_id) VALUES ('touch-new@test.com', 'h', 'admin', " + projectId + ")");
         Integer id = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'touch-new@test.com'", Integer.class);
 
         userRepository.touchActivity(id);
@@ -186,7 +208,7 @@ class UserRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void touchActivity_withinWindow_isThrottled() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('touch-hot@test.com', 'h', 'admin')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, project_id) VALUES ('touch-hot@test.com', 'h', 'admin', " + projectId + ")");
         Integer id = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'touch-hot@test.com'", Integer.class);
 
         userRepository.touchActivity(id);
@@ -202,7 +224,7 @@ class UserRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void touchActivity_afterWindow_updates() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role) VALUES ('touch-cold@test.com', 'h', 'admin')");
+        jdbcTemplate.execute("INSERT INTO users (email, password_hash, role, project_id) VALUES ('touch-cold@test.com', 'h', 'admin', " + projectId + ")");
         Integer id = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'touch-cold@test.com'", Integer.class);
         jdbcTemplate.update(
             "UPDATE users SET last_active_at = CURRENT_TIMESTAMP - INTERVAL '10 minutes' WHERE id = ?", id);

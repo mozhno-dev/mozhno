@@ -8,6 +8,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import dev.mozhno.apikeys.ApiKeyRepository;
 import dev.mozhno.events.DomainEventPublisher;
 import dev.mozhno.environments.Environment;
+import dev.mozhno.environments.EnvironmentLimitProvider;
 import dev.mozhno.environments.EnvironmentRepository;
 import dev.mozhno.environments.EnvironmentService;
 import dev.mozhno.spi.QuotaSpi;
@@ -32,11 +33,15 @@ class EnvironmentServiceTest {
     @Mock
     private ApiKeyRepository apiKeyRepository;
 
+    @Mock
+    private EnvironmentLimitProvider environmentLimitProvider;
+
     private EnvironmentService environmentService;
 
     @BeforeEach
     void setUp() {
-        environmentService = new EnvironmentService(environmentRepository, events, quotaSpi, apiKeyRepository);
+        environmentService = new EnvironmentService(environmentRepository, events, quotaSpi,
+            apiKeyRepository, environmentLimitProvider);
     }
 
     @Test

@@ -4,10 +4,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 @Schema(description = "Request payload for inviting a new user")
 public record InviteUserRequest(
-    @NotBlank @Email
+    @NotBlank @Email @Size(max = 255)
     @Schema(description = "Email address of the user to invite", example = "user@example.com")
     String email,
 

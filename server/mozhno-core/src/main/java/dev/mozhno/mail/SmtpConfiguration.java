@@ -1,6 +1,6 @@
 package dev.mozhno.mail;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -9,7 +9,7 @@ import org.springframework.mail.javamail.JavaMailSenderImpl;
 import java.util.Properties;
 
 @Configuration
-@ConditionalOnProperty("mozhno.smtp.host")
+@ConditionalOnExpression("T(org.springframework.util.StringUtils).hasText('${mozhno.smtp.host:}')")
 public class SmtpConfiguration {
 
     private final MozhnoSmtpProperties smtpProperties;

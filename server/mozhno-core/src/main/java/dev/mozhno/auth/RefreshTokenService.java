@@ -90,7 +90,7 @@ public class RefreshTokenService {
      * @return new token pair
      * @throws TokenReuseException if the token is unknown, expired, revoked, or reused
      */
-    @Transactional
+    @Transactional(noRollbackFor = TokenReuseException.class)
     public TokenPair refresh(String rawRefreshToken) {
         String hash = sha256(rawRefreshToken);
         RefreshToken existing = refreshTokenRepository.findByHashForUpdate(hash);
@@ -114,9 +114,9 @@ public class RefreshTokenService {
         }
 
         User user = userRepository.findById(existing.getUserId());
-        if (user == null || "suspended".equals(user.getStatus())) {
+        if (user == null || !"active".equals(user.getStatus())) {
             refreshTokenRepository.revokeFamily(existing.getFamily());
-            throw new TokenReuseException("User not found or suspended");
+            throw new TokenReuseException("User not found or not active");
         }
 
         String newRaw = generateRawToken();
@@ -130,11 +130,8 @@ public class RefreshTokenService {
         newToken.setUserId(user.getId());
         newToken.setTokenHash(newHash);
         newToken.setFamily(existing.getFamily());
-        newToken.setExpiresAt(Instant.now().plus(
-            existing.getExpiresAt().isAfter(Instant.now().plus(1, ChronoUnit.DAYS))
-                ? ChronoUnit.DAYS.between(Instant.now(), existing.getExpiresAt())
-                : 1,
-            ChronoUnit.DAYS));
+        // Rotation never extends the absolute lifetime of the token family.
+        newToken.setExpiresAt(existing.getExpiresAt());
         newToken.setRevoked(false);
         refreshTokenRepository.save(newToken);
 
@@ -161,6 +158,7 @@ public class RefreshTokenService {
      *
      * @param userId the user whose tokens should be revoked
      */
+    @Transactional
     public void revokeAllForUser(Integer userId) {
         refreshTokenRepository.revokeAllForUser(userId);
     }

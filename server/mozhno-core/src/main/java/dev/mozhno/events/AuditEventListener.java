@@ -1,5 +1,7 @@
 package dev.mozhno.events;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -8,6 +10,7 @@ import dev.mozhno.spi.AuditEventEnricher;
 
 @Component
 public class AuditEventListener {
+    private static final Logger log = LoggerFactory.getLogger(AuditEventListener.class);
     private final AuditSpi auditSpi;
     private final AuditEventEnricher enricher;
 
@@ -37,7 +40,13 @@ public class AuditEventListener {
                 enrichedDetails, record.ipAddress());
         }
 
-        auditSpi.log(record);
+        try {
+            auditSpi.log(record);
+        } catch (RuntimeException e) {
+            // Audit persistence runs after the business transaction committed; a failure
+            // here must not turn a successful request into a 500.
+            log.error("Failed to persist audit record for action {}", event.action(), e);
+        }
     }
 
     private String resolveIp() {

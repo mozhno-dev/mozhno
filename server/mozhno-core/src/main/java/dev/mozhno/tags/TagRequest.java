@@ -2,6 +2,7 @@ package dev.mozhno.tags;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -23,7 +24,7 @@ public class TagRequest {
     @Schema(description = "Optional description", nullable = true)
     private String description;
 
-    @Size(max = 50)
+    @NotBlank @Pattern(regexp = "^#[0-9a-fA-F]{6}$")
     @Schema(description = "Color hex code", example = "#ff0000")
     private String color;
 }

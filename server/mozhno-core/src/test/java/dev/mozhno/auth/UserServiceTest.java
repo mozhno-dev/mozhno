@@ -6,6 +6,7 @@ import dev.mozhno.exception.NotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
@@ -22,18 +23,20 @@ class UserServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private DomainEventPublisher events;
+    @Mock private RefreshTokenService refreshTokenService;
 
     private UserService userService;
 
     @BeforeEach
     void setUp() {
-        userService = new UserService(userRepository, passwordEncoder, events);
+        userService = new UserService(userRepository, passwordEncoder, events, refreshTokenService);
     }
 
     private User projectUser(int id, String role, Integer projectId) {
         User user = new User();
         user.setId(id);
         user.setRole(role);
+        user.setStatus("active");
         user.setProjectId(projectId);
         return user;
     }
@@ -63,46 +66,34 @@ class UserServiceTest {
     }
 
     @Test
-    void delete_shouldAllowLastAdminDeletionWhenNoChildren() {
+    void delete_shouldAllowAdminDeletionWhenOtherActiveAdminExists() {
         User user = projectUser(1, "admin", PROJECT_ID);
         when(userRepository.findById(1)).thenReturn(user);
-        when(userRepository.countByCreatedBy(1)).thenReturn(0);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(1);
 
         assertDoesNotThrow(() -> userService.delete(1, PROJECT_ID));
         verify(userRepository).delete(1);
     }
 
     @Test
-    void delete_shouldAllowAdminDeletionWhenOtherAdminInGroup() {
+    void delete_shouldBlockLastActiveAdminDeletion() {
         User user = projectUser(1, "admin", PROJECT_ID);
         when(userRepository.findById(1)).thenReturn(user);
-        when(userRepository.countByCreatedBy(1)).thenReturn(3);
-        when(userRepository.countAdminsCreatedBy(1, 1)).thenReturn(1);
-
-        assertDoesNotThrow(() -> userService.delete(1, PROJECT_ID));
-        verify(userRepository).delete(1);
-    }
-
-    @Test
-    void delete_shouldBlockLastAdminDeletionWithChildren() {
-        User user = projectUser(1, "admin", PROJECT_ID);
-        when(userRepository.findById(1)).thenReturn(user);
-        when(userRepository.countByCreatedBy(1)).thenReturn(2);
-        when(userRepository.countAdminsCreatedBy(1, 1)).thenReturn(0);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(0);
 
         ConflictException ex = assertThrows(ConflictException.class, () -> userService.delete(1, PROJECT_ID));
-        assertTrue(ex.getMessage().contains("last admin"));
+        assertTrue(ex.getMessage().contains("last active admin"));
         verify(userRepository, never()).delete(anyInt());
     }
 
     @Test
-    void delete_shouldAllowNonAdminDeletionEvenWithChildren() {
+    void delete_shouldAllowNonAdminDeletionWithoutAdminCheck() {
         User user = projectUser(1, "developer", PROJECT_ID);
         when(userRepository.findById(1)).thenReturn(user);
 
         assertDoesNotThrow(() -> userService.delete(1, PROJECT_ID));
         verify(userRepository).delete(1);
-        verify(userRepository, never()).countByCreatedBy(anyInt());
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
     }
 
     @Test
@@ -122,17 +113,17 @@ class UserServiceTest {
     }
 
     @Test
-    void update_demotingLastAdminWithChildren_shouldThrow() {
+    void update_demotingLastActiveAdmin_shouldThrow() {
         User user = projectUser(1, "admin", PROJECT_ID);
         when(userRepository.findById(1)).thenReturn(user);
-        when(userRepository.countByCreatedBy(1)).thenReturn(2);
-        when(userRepository.countAdminsCreatedBy(1, 1)).thenReturn(0);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(0);
 
         UserUpdateRequest request = new UserUpdateRequest(null, "developer", null, null);
 
         ConflictException ex = assertThrows(ConflictException.class, () -> userService.update(1, request, PROJECT_ID));
-        assertTrue(ex.getMessage().contains("last admin"));
+        assertTrue(ex.getMessage().contains("last active admin"));
         verify(userRepository, never()).save(any());
+        verify(refreshTokenService, never()).revokeAllForUser(anyInt());
     }
 
     @Test
@@ -146,34 +137,54 @@ class UserServiceTest {
     }
 
     @Test
-    void update_demotingAdminWithOtherAdminInGroup_shouldSucceed() {
+    void update_demotingAdminWhenOtherActiveAdminExists_shouldSucceedAndRevokeTokens() {
         User user = projectUser(1, "admin", PROJECT_ID);
         when(userRepository.findById(1)).thenReturn(user);
-        when(userRepository.countByCreatedBy(1)).thenReturn(3);
-        when(userRepository.countAdminsCreatedBy(1, 1)).thenReturn(1);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(1);
         when(userRepository.save(any(User.class))).thenReturn(user);
 
         UserUpdateRequest request = new UserUpdateRequest(null, "developer", null, null);
 
         assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
         verify(userRepository).save(any(User.class));
+        verify(refreshTokenService).revokeAllForUser(1);
     }
 
     @Test
-    void update_demotingAdminWithoutChildren_shouldSucceed() {
+    void update_suspendingLastActiveAdmin_shouldThrow() {
+        User user = projectUser(1, "admin", PROJECT_ID);
+        user.setStatus("active");
+        when(userRepository.findById(1)).thenReturn(user);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(0);
+
+        UserUpdateRequest request = new UserUpdateRequest(null, null, "suspended", null);
+
+        ConflictException ex = assertThrows(ConflictException.class, () -> userService.update(1, request, PROJECT_ID));
+        assertTrue(ex.getMessage().contains("last active admin"));
+        verify(userRepository, never()).save(any());
+        verify(refreshTokenService, never()).revokeAllForUser(anyInt());
+    }
+
+    @Test
+    void update_suspendingAdminWhenOtherActiveAdminExists_shouldSucceedAndRevokeTokens() {
         User user = projectUser(1, "admin", PROJECT_ID);
         when(userRepository.findById(1)).thenReturn(user);
-        when(userRepository.countByCreatedBy(1)).thenReturn(0);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(1);
         when(userRepository.save(any(User.class))).thenReturn(user);
 
-        UserUpdateRequest request = new UserUpdateRequest(null, "viewer", null, null);
+        UserUpdateRequest request = new UserUpdateRequest(null, null, "suspended", null);
 
         assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
         verify(userRepository).save(any(User.class));
+        verify(refreshTokenService).revokeAllForUser(1);
+
+        InOrder inOrder = inOrder(userRepository);
+        inOrder.verify(userRepository).lockProjectForUpdate(PROJECT_ID);
+        inOrder.verify(userRepository).countActiveAdminsByProjectId(PROJECT_ID, 1);
     }
 
     @Test
-    void update_promotingNonAdmin_shouldNotCheckLastAdmin() {
+    void update_promotingNonAdmin_shouldNotCheckLastAdminButRevokeTokens() {
         User user = projectUser(1, "developer", PROJECT_ID);
         when(userRepository.findById(1)).thenReturn(user);
         when(userRepository.save(any(User.class))).thenReturn(user);
@@ -182,11 +193,12 @@ class UserServiceTest {
 
         assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
         verify(userRepository).save(any(User.class));
-        verify(userRepository, never()).countByCreatedBy(anyInt());
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
+        verify(refreshTokenService).revokeAllForUser(1);
     }
 
     @Test
-    void update_statusOnly_shouldNotTouchRoleOrPassword() {
+    void update_statusOnlySuspend_shouldNotTouchRoleOrPasswordButRevokeTokens() {
         User user = projectUser(1, "developer", PROJECT_ID);
         user.setStatus("active");
         when(userRepository.findById(1)).thenReturn(user);
@@ -197,6 +209,106 @@ class UserServiceTest {
         assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
         verify(userRepository).save(any(User.class));
         verify(passwordEncoder, never()).encode(anyString());
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
+        verify(refreshTokenService).revokeAllForUser(1);
+    }
+
+    @Test
+    void update_unchangedRoleAndStatus_shouldNotRevokeTokens() {
+        User user = projectUser(1, "viewer", PROJECT_ID);
+        user.setStatus("active");
+        when(userRepository.findById(1)).thenReturn(user);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        UserUpdateRequest request = new UserUpdateRequest(null, "viewer", "active", null);
+
+        assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
+        verify(userRepository).save(any(User.class));
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
+        verify(refreshTokenService, never()).revokeAllForUser(anyInt());
+    }
+
+    @Test
+    void update_alreadySuspendedAdmin_shouldNotCheckLastAdmin() {
+        User user = projectUser(1, "admin", PROJECT_ID);
+        user.setStatus("suspended");
+        when(userRepository.findById(1)).thenReturn(user);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        UserUpdateRequest request = new UserUpdateRequest(null, null, "suspended", null);
+
+        assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
+        verify(refreshTokenService, never()).revokeAllForUser(anyInt());
+    }
+
+    @Test
+    void update_deactivatingLastActiveAdminViaInvitedStatus_shouldThrow() {
+        User user = projectUser(1, "admin", PROJECT_ID);
+        when(userRepository.findById(1)).thenReturn(user);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(0);
+
+        UserUpdateRequest request = new UserUpdateRequest(null, null, "invited", null);
+
+        ConflictException ex = assertThrows(ConflictException.class, () -> userService.update(1, request, PROJECT_ID));
+        assertTrue(ex.getMessage().contains("last active admin"));
+        verify(userRepository, never()).save(any());
+        verify(refreshTokenService, never()).revokeAllForUser(anyInt());
+    }
+
+    @Test
+    void update_deactivatingAdminViaInvitedStatus_shouldSucceedAndRevokeTokens() {
+        User user = projectUser(1, "admin", PROJECT_ID);
+        when(userRepository.findById(1)).thenReturn(user);
+        when(userRepository.countActiveAdminsByProjectId(PROJECT_ID, 1)).thenReturn(1);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        UserUpdateRequest request = new UserUpdateRequest(null, null, "invited", null);
+
+        assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
+        verify(userRepository).save(any(User.class));
+        verify(refreshTokenService).revokeAllForUser(1);
+    }
+
+    @Test
+    void update_deactivatingNonAdminViaInvitedStatus_shouldNotCheckLastAdminButRevoke() {
+        User user = projectUser(1, "developer", PROJECT_ID);
+        when(userRepository.findById(1)).thenReturn(user);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        UserUpdateRequest request = new UserUpdateRequest(null, null, "invited", null);
+
+        assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
+        verify(userRepository, never()).lockProjectForUpdate(anyInt());
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
+        verify(refreshTokenService).revokeAllForUser(1);
+    }
+
+    @Test
+    void update_demotingSuspendedAdmin_shouldSkipAdminCheckButRevokeTokens() {
+        User user = projectUser(1, "admin", PROJECT_ID);
+        user.setStatus("suspended");
+        when(userRepository.findById(1)).thenReturn(user);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        UserUpdateRequest request = new UserUpdateRequest(null, "developer", null, null);
+
+        assertDoesNotThrow(() -> userService.update(1, request, PROJECT_ID));
+        verify(userRepository, never()).lockProjectForUpdate(anyInt());
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
+        verify(refreshTokenService).revokeAllForUser(1);
+    }
+
+    @Test
+    void delete_shouldAllowNonActiveAdminDeletionWithoutCheck() {
+        User user = projectUser(1, "admin", PROJECT_ID);
+        user.setStatus("suspended");
+        when(userRepository.findById(1)).thenReturn(user);
+
+        assertDoesNotThrow(() -> userService.delete(1, PROJECT_ID));
+        verify(userRepository).delete(1);
+        verify(userRepository, never()).lockProjectForUpdate(anyInt());
+        verify(userRepository, never()).countActiveAdminsByProjectId(anyInt(), anyInt());
     }
 
     @Test

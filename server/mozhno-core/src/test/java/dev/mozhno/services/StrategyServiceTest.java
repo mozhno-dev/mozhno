@@ -12,6 +12,8 @@ import dev.mozhno.flags.strategy.*;
 import dev.mozhno.contexts.ContextService;
 import dev.mozhno.environments.Environment;
 import dev.mozhno.environments.EnvironmentRepository;
+import dev.mozhno.segments.Segment;
+import dev.mozhno.segments.SegmentRepository;
 
 import java.util.List;
 
@@ -36,11 +38,15 @@ class StrategyServiceTest {
     @Mock
     private EnvironmentRepository environmentRepository;
 
+    @Mock
+    private SegmentRepository segmentRepository;
+
     private StrategyService strategyService;
 
     @BeforeEach
     void setUp() {
-        strategyService = new StrategyService(strategyRepository, flagRepository, events, contextService, environmentRepository);
+        strategyService = new StrategyService(strategyRepository, flagRepository, events, contextService,
+            environmentRepository, segmentRepository);
     }
 
     @Test
@@ -75,8 +81,11 @@ class StrategyServiceTest {
         Environment env = new Environment();
         env.setId(2);
         env.setName("Production");
-        when(environmentRepository.findById(2)).thenReturn(env);
+        when(environmentRepository.findByIdAndProjectId(2, 100)).thenReturn(env);
         when(strategyRepository.findByFlagIdAndEnvironmentId(1, 2)).thenReturn(null);
+        Segment segment = new Segment();
+        segment.setId(5);
+        when(segmentRepository.findByIdAndProjectId(5, 100)).thenReturn(segment);
 
         FlagStrategy mockSaved = new FlagStrategy();
         mockSaved.setId(10);
@@ -112,7 +121,7 @@ class StrategyServiceTest {
         Environment env = new Environment();
         env.setId(2);
         env.setName("Development");
-        when(environmentRepository.findById(2)).thenReturn(env);
+        when(environmentRepository.findByIdAndProjectId(2, 100)).thenReturn(env);
         when(strategyRepository.findByFlagIdAndEnvironmentId(1, 2)).thenReturn(null);
 
         FlagStrategy mockSaved = new FlagStrategy();
@@ -122,8 +131,9 @@ class StrategyServiceTest {
         mockSaved.setEnabled(true);
         mockSaved.setPercentage(30.0);
         mockSaved.setContextDefinitionId(3);
-        mockSaved.setContextValuesJson("[\"web\"]");
-        when(strategyRepository.upsert(1, 2, true, 30.0, 3, "[\"web\"]", null)).thenReturn(mockSaved);
+        String constraintsJson = "[{\"cd\":3,\"op\":\"in\",\"val\":\"web\"}]";
+        mockSaved.setContextValuesJson(constraintsJson);
+        when(strategyRepository.upsert(1, 2, true, 30.0, 3, constraintsJson, null)).thenReturn(mockSaved);
 
         StrategyRequest req = new StrategyRequest();
         req.setFlagId(1);
@@ -131,14 +141,14 @@ class StrategyServiceTest {
         req.setEnabled(true);
         req.setPercentage(30.0);
         req.setContextDefinitionId(3);
-        req.setContextValuesJson("[\"web\"]");
+        req.setContextValuesJson(constraintsJson);
 
         FlagStrategy result = strategyService.create(req);
         assertTrue(result.isEnabled());
         assertEquals(30.0, result.getPercentage());
         assertEquals(3, result.getContextDefinitionId());
-        assertEquals("[\"web\"]", result.getContextValuesJson());
-        verify(strategyRepository).upsert(1, 2, true, 30.0, 3, "[\"web\"]", null);
+        assertEquals(constraintsJson, result.getContextValuesJson());
+        verify(strategyRepository).upsert(1, 2, true, 30.0, 3, constraintsJson, null);
     }
 
     @Test
@@ -248,21 +258,25 @@ class StrategyServiceTest {
         updated.setId(1);
         updated.setEnabled(true);
         updated.setContextDefinitionId(5);
-        updated.setContextValuesJson("[\"mobile\"]");
+        String constraintsJson = "[{\"cd\":5,\"op\":\"in\",\"val\":\"mobile\"}]";
+        updated.setContextValuesJson(constraintsJson);
         updated.setSegmentIds(List.of(7));
-        when(strategyRepository.updateById(1, true, null, 5, "[\"mobile\"]", List.of(7))).thenReturn(updated);
+        when(strategyRepository.updateById(1, true, null, 5, constraintsJson, List.of(7))).thenReturn(updated);
+        Segment segment = new Segment();
+        segment.setId(7);
+        when(segmentRepository.findByIdAndProjectId(7, 100)).thenReturn(segment);
 
         StrategyRequest req = new StrategyRequest();
         req.setEnabled(true);
         req.setContextDefinitionId(5);
-        req.setContextValuesJson("[\"mobile\"]");
+        req.setContextValuesJson(constraintsJson);
         req.setSegmentIds(List.of(7));
 
         FlagStrategy result = strategyService.update(1, req, 10, 100);
         assertEquals(5, result.getContextDefinitionId());
-        assertEquals("[\"mobile\"]", result.getContextValuesJson());
+        assertEquals(constraintsJson, result.getContextValuesJson());
         assertEquals(List.of(7), result.getSegmentIds());
-        verify(strategyRepository).updateById(1, true, null, 5, "[\"mobile\"]", List.of(7));
+        verify(strategyRepository).updateById(1, true, null, 5, constraintsJson, List.of(7));
     }
 
     @Test
@@ -276,7 +290,7 @@ class StrategyServiceTest {
         Environment env = new Environment();
         env.setId(2);
         env.setName("Production");
-        when(environmentRepository.findById(2)).thenReturn(env);
+        when(environmentRepository.findByIdAndProjectId(2, 100)).thenReturn(env);
         when(strategyRepository.findByFlagIdAndEnvironmentId(1, 2)).thenReturn(null);
 
         FlagStrategy mockSaved = new FlagStrategy();
@@ -307,7 +321,7 @@ class StrategyServiceTest {
         Environment env = new Environment();
         env.setId(2);
         env.setName("Production");
-        when(environmentRepository.findById(2)).thenReturn(env);
+        when(environmentRepository.findByIdAndProjectId(2, 100)).thenReturn(env);
         when(strategyRepository.findByFlagIdAndEnvironmentId(1, 2)).thenReturn(new FlagStrategy());
 
         FlagStrategy updated = new FlagStrategy();
@@ -347,5 +361,92 @@ class StrategyServiceTest {
         RuntimeException ex = assertThrows(RuntimeException.class, () -> strategyService.delete(1, 10, 100));
         assertTrue(ex.getMessage().contains("Flag not found"));
         verify(strategyRepository, never()).deleteById(anyInt());
+    }
+
+    private StrategyRequest baseRequest() {
+        Flag flag = new Flag();
+        flag.setId(1);
+        flag.setProjectId(100);
+        when(flagRepository.findByIdAndProjectId(1, 100)).thenReturn(flag);
+        Environment env = new Environment();
+        env.setId(2);
+        env.setProjectId(100);
+        env.setName("Production");
+        lenient().when(environmentRepository.findByIdAndProjectId(2, 100)).thenReturn(env);
+        lenient().when(environmentRepository.findByIdAndProjectId(2, 100)).thenReturn(env);
+
+        StrategyRequest req = new StrategyRequest();
+        req.setFlagId(1);
+        req.setEnvironmentId(2);
+        req.setEnabled(true);
+        return req;
+    }
+
+    @Test
+    void create_malformedConstraintsJson_shouldBeRejected() {
+        StrategyRequest req = baseRequest();
+        req.setContextValuesJson("not json");
+
+        assertThrows(dev.mozhno.exception.BadRequestException.class,
+            () -> strategyService.create(req, 100));
+    }
+
+    @Test
+    void create_unknownOperator_shouldBeRejected() {
+        StrategyRequest req = baseRequest();
+        req.setContextValuesJson("[{\"cd\":3,\"op\":\"nope\",\"val\":\"x\"}]");
+
+        assertThrows(dev.mozhno.exception.BadRequestException.class,
+            () -> strategyService.create(req, 100));
+    }
+
+    @Test
+    void create_percentageOutOfRange_shouldBeRejected() {
+        StrategyRequest req = baseRequest();
+        req.setPercentage(150.0);
+
+        assertThrows(dev.mozhno.exception.BadRequestException.class,
+            () -> strategyService.create(req, 100));
+    }
+
+    @Test
+    void create_missingEnvironment_shouldBeRejected() {
+        StrategyRequest req = baseRequest();
+        req.setEnvironmentId(null);
+
+        assertThrows(dev.mozhno.exception.BadRequestException.class,
+            () -> strategyService.create(req, 100));
+    }
+
+    @Test
+    void create_environmentFromAnotherProject_shouldBeRejected() {
+        StrategyRequest req = baseRequest();
+        when(environmentRepository.findByIdAndProjectId(2, 100)).thenReturn(null);
+
+        assertThrows(dev.mozhno.exception.BadRequestException.class,
+            () -> strategyService.create(req, 100));
+    }
+
+    @Test
+    void create_segmentFromAnotherProject_shouldBeRejected() {
+        StrategyRequest req = baseRequest();
+        req.setSegmentIds(List.of(5));
+        when(segmentRepository.findByIdAndProjectId(5, 100)).thenReturn(null);
+
+        assertThrows(dev.mozhno.exception.BadRequestException.class,
+            () -> strategyService.create(req, 100));
+    }
+
+    @Test
+    void create_contextDefinition_shouldBeValidatedAgainstProject() {
+        StrategyRequest req = baseRequest();
+        req.setContextDefinitionId(3);
+        req.setContextValuesJson("[{\"cd\":3,\"op\":\"in\",\"val\":\"web\"}]");
+        doThrow(new dev.mozhno.exception.NotFoundException("ContextDefinition", 3))
+            .when(contextService).validateDefinitionsInProject(any(), eq(100));
+
+        assertThrows(dev.mozhno.exception.NotFoundException.class,
+            () -> strategyService.create(req, 100));
+        verify(strategyRepository, never()).upsert(anyInt(), any(), anyBoolean(), any(), any(), any(), any());
     }
 }

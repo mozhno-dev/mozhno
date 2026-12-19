@@ -56,6 +56,25 @@ class AuditServiceTest extends BaseIntegrationTest {
     }
 
     @Test
+    void findByProjectId_invalidPaginationOrDates_shouldThrowBadRequest() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> auditService.findByProjectId(projectId, -1, 10, null, null))
+            .isInstanceOf(dev.mozhno.exception.BadRequestException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> auditService.findByProjectId(projectId, 0, 0, null, null))
+            .isInstanceOf(dev.mozhno.exception.BadRequestException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> auditService.findByProjectId(projectId, 0, 201, null, null))
+            .isInstanceOf(dev.mozhno.exception.BadRequestException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> auditService.findByProjectId(projectId, 0, 10, "not-a-date", null))
+            .isInstanceOf(dev.mozhno.exception.BadRequestException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> auditService.findByProjectId(projectId, 0, 10, "2025-02-01", "2025-01-01"))
+            .isInstanceOf(dev.mozhno.exception.BadRequestException.class);
+    }
+
+    @Test
     void log_withNullFields_shouldWork() {
         AuditEvent event = auditService.log(null, null, "system", "system",
             "system.startup", "system", null, null, null, null);

@@ -137,6 +137,38 @@ class RefreshTokenServiceTest {
     }
 
     @Test
+    void refresh_shouldNotExtendAbsoluteExpiry() {
+        User user = createTestUser();
+        String oldRaw = "old-raw-token-expiry-check";
+        String oldHash = dev.mozhno.client.HashUtils.sha256(oldRaw);
+        Instant originalExpiry = Instant.now().plus(2, ChronoUnit.HOURS);
+
+        RefreshToken existingToken = new RefreshToken();
+        existingToken.setId(30);
+        existingToken.setUserId(user.getId());
+        existingToken.setTokenHash(oldHash);
+        existingToken.setFamily("family-expiry-check");
+        existingToken.setExpiresAt(originalExpiry);
+        existingToken.setRevoked(false);
+
+        when(refreshTokenRepository.findByHashForUpdate(oldHash)).thenReturn(existingToken);
+        when(userRepository.findById(user.getId())).thenReturn(user);
+        when(jwtService.generateAccessToken(eq(user), any())).thenReturn("new.access.token");
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> {
+            RefreshToken t = inv.getArgument(0);
+            if (t.getId() == null) t.setId(31);
+            return t;
+        });
+
+        refreshTokenService.refresh(oldRaw);
+
+        ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository, times(2)).save(captor.capture());
+        RefreshToken newToken = captor.getAllValues().get(1);
+        assertEquals(originalExpiry, newToken.getExpiresAt());
+    }
+
+    @Test
     void refresh_shouldMarkOldTokenAsUsed() {
         User user = createTestUser();
         String oldRaw = "test-token-base64encoded-value";

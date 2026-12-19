@@ -7,6 +7,7 @@ import dev.mozhno.CacheNames;
 import dev.mozhno.events.DomainEvent;
 import dev.mozhno.events.DomainEventPublisher;
 import dev.mozhno.exception.BadRequestException;
+import dev.mozhno.exception.ConflictException;
 import dev.mozhno.exception.NotFoundException;
 import dev.mozhno.common.PageResponse;
 import dev.mozhno.spi.QuotaSpi;
@@ -16,6 +17,7 @@ import dev.mozhno.util.QuotaValidator;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -137,7 +139,7 @@ public class FlagService {
     @Transactional(readOnly = true)
     public PageResponse<FlagWithStrategy> findByProjectIdWithAllEnvironmentStrategiesPaginated(Integer projectId, int page, int size) {
         long total = flagRepository.countByProjectId(projectId, true);
-        int offset = Math.multiplyExact(page, size);
+        int offset = paginationOffset(page, size);
         List<FlagWithStrategy> items = flagRepository.findByProjectIdWithAllEnvironmentStrategiesPaginated(projectId, offset, size);
         return new PageResponse<>(items, page, size, total);
     }
@@ -145,9 +147,23 @@ public class FlagService {
     @Transactional(readOnly = true)
     public PageResponse<Flag> findByProjectIdPaginated(Integer projectId, boolean includeArchived, int page, int size) {
         long total = flagRepository.countByProjectId(projectId, includeArchived);
-        int offset = Math.multiplyExact(page, size);
+        int offset = paginationOffset(page, size);
         List<Flag> items = flagRepository.findByProjectIdPaginated(projectId, includeArchived, offset, size);
         return new PageResponse<>(items, page, size, total);
+    }
+
+    private static int paginationOffset(int page, int size) {
+        if (page < 0) {
+            throw new BadRequestException("page must be >= 0");
+        }
+        if (size < 1) {
+            throw new BadRequestException("size must be >= 1");
+        }
+        long offset = (long) page * size;
+        if (offset > Integer.MAX_VALUE) {
+            throw new BadRequestException("page is too large");
+        }
+        return (int) offset;
     }
 
     /**
@@ -162,6 +178,9 @@ public class FlagService {
     @CacheEvict(value = CacheNames.CLIENT_FLAGS, allEntries = true)
     public Flag create(FlagRequest request, Integer creatorId) {
         QuotaValidator.check(quotaSpi.canCreateFlag(request.getProjectId()));
+        if (flagRepository.findByProjectIdAndKey(request.getProjectId(), request.getKey()) != null) {
+            throw new ConflictException("Flag with key '" + request.getKey() + "' already exists");
+        }
 
         Flag flag = new Flag();
         flag.setProjectId(request.getProjectId());
@@ -172,7 +191,7 @@ public class FlagService {
         flag.setCreatorId(creatorId);
         if (request.getFlagType() != null) {
             try {
-                flag.setFlagType(FlagType.valueOf(request.getFlagType().toUpperCase()));
+                flag.setFlagType(FlagType.valueOf(request.getFlagType().toUpperCase(Locale.ROOT)));
             } catch (IllegalArgumentException e) {
                 throw new BadRequestException("Invalid flag type: " + request.getFlagType()
                     + ". Must be one of: " + Arrays.toString(FlagType.values()));
@@ -206,6 +225,10 @@ public class FlagService {
     public Flag update(Integer id, FlagRequest request) {
         Flag flag = flagRepository.findByIdAndProjectId(id, request.getProjectId());
         if (flag == null) throw new NotFoundException("Flag", id);
+        Flag sameKeyFlag = flagRepository.findByProjectIdAndKey(request.getProjectId(), request.getKey());
+        if (sameKeyFlag != null && !sameKeyFlag.getId().equals(flag.getId())) {
+            throw new ConflictException("Flag with key '" + request.getKey() + "' already exists");
+        }
         flag.setName(request.getName());
         flag.setKey(request.getKey());
         flag.setDescription(request.getDescription());
@@ -214,7 +237,7 @@ public class FlagService {
         }
         if (request.getFlagType() != null) {
             try {
-                flag.setFlagType(FlagType.valueOf(request.getFlagType().toUpperCase()));
+                flag.setFlagType(FlagType.valueOf(request.getFlagType().toUpperCase(Locale.ROOT)));
             } catch (IllegalArgumentException e) {
                 throw new BadRequestException("Invalid flag type: " + request.getFlagType()
                     + ". Must be one of: " + Arrays.toString(FlagType.values()));
@@ -277,6 +300,14 @@ public class FlagService {
     }
 
     private void validateTagIds(List<FlagRequest.TagValue> tags, Integer projectId) {
+        for (FlagRequest.TagValue tag : tags) {
+            if (tag.getTagId() == null) {
+                throw new BadRequestException("Tag ID is required for each tag assignment");
+            }
+            if (tag.getValue() == null || tag.getValue().isBlank()) {
+                throw new BadRequestException("Tag value is required for each tag assignment");
+            }
+        }
         List<Integer> tagIds = tags.stream().map(FlagRequest.TagValue::getTagId).distinct().toList();
         List<Tag> found = tagRepository.findAllByIds(tagIds, projectId);
         if (found.size() != tagIds.size()) {

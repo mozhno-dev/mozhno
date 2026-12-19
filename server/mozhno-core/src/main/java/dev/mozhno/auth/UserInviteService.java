@@ -61,7 +61,8 @@ public class UserInviteService {
             throw new ConflictException("User with email " + request.email() + " already exists");
         }
 
-        QuotaSpi.QuotaResult quota = quotaSpi.canCreateUser(resolveInviterProject(createdBy));
+        Integer inviterProjectId = resolveInviterProject(createdBy);
+        QuotaSpi.QuotaResult quota = quotaSpi.canCreateUser(inviterProjectId);
         if (quota instanceof QuotaSpi.Blocked blocked) {
             throw new QuotaExceededException(blocked.current(), blocked.limit(), blocked.planName());
         }
@@ -85,7 +86,7 @@ public class UserInviteService {
         notificationSpi.send(new NotificationSpi.NotificationEvent(
             "EMAIL", request.email(), template.subject(), template.html(), null));
 
-        events.publish(DomainEvent.of(null, "user.invited", "user",
+        events.publish(DomainEvent.of(inviterProjectId, "user.invited", "user",
             null, request.email(), "Invitation sent for role: " + request.role()));
     }
 
@@ -123,7 +124,7 @@ public class UserInviteService {
                 Project project = projectFactory.createProject(null, "");
                 user.setProjectId(project.getId());
             }
-            userRepository.save(user);
+            user = userRepository.save(user);
         } else if ("invited".equals(user.getStatus())) {
             user.setPasswordHash(passwordEncoder.encode(password));
             user.setName(name != null ? name : user.getName());
@@ -139,14 +140,14 @@ public class UserInviteService {
                     user.setProjectId(project.getId());
                 }
             }
-            userRepository.save(user);
+            user = userRepository.save(user);
         } else {
             throw new ConflictException("User " + token.getEmail() + " cannot accept invite (status: " + user.getStatus() + ")");
         }
 
         tokenRepository.markUsed(token.getId());
 
-        events.publish(DomainEvent.of(null, "user.invite_accepted", "user",
+        events.publish(DomainEvent.of(user.getProjectId(), "user.invite_accepted", "user",
             user.getId(), user.getEmail(), "Invitation accepted, account activated"));
 
         return new UserDto(user.getId(), user.getEmail(), user.getName(),

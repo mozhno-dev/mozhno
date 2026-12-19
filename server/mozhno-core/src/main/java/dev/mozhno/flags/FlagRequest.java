@@ -3,6 +3,7 @@ package dev.mozhno.flags;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -44,10 +45,11 @@ public class FlagRequest {
     @AllArgsConstructor
     @Schema(description = "Tag-value pair assignment")
     public static class TagValue {
+        @NotNull
         @Schema(description = "Tag ID")
         private Integer tagId;
 
-        @Size(max = 255)
+        @NotBlank @Size(max = 255)
         @Schema(description = "Value assigned to the tag")
         private String value;
     }

@@ -59,6 +59,7 @@ class PasswordAuthFlowTest {
         User user = activeUser("u@example.com", "correct-horse");
         user.setFailedLoginAttempts(0);
         when(userRepository.findByEmail("u@example.com")).thenReturn(user);
+        when(userRepository.incrementFailedAttempts(1)).thenReturn(1);
 
         AuthenticationFlowSpi.AuthResult result = flow.authenticate(req("u@example.com", "wrong"));
 
@@ -68,19 +69,21 @@ class PasswordAuthFlowTest {
     }
 
     @Test
-    void wrongPassword_reachingThreshold_locksAndResetsCounter() {
+    void wrongPassword_reachingThreshold_locksAndKeepsLock() {
         User user = activeUser("u@example.com", "correct-horse");
         user.setId(7);
         user.setFailedLoginAttempts(2); // next failure hits maxFailedLoginAttempts=3
         when(userRepository.findByEmail("u@example.com")).thenReturn(user);
+        when(userRepository.incrementFailedAttempts(7)).thenReturn(3);
 
         AuthenticationFlowSpi.AuthResult result = flow.authenticate(req("u@example.com", "wrong"));
 
         assertFalse(result.success());
+        assertEquals("auth.error.account_locked", result.errorMessage());
         verify(userRepository).incrementFailedAttempts(7);
         verify(userRepository).lockUser(eq(7), any(Instant.class));
-        // counter is cleared so the account starts fresh after the lockout expires
-        verify(userRepository).resetFailedAttempts(7);
+        // Must NOT clear the lockout that was just set.
+        verify(userRepository, never()).resetFailedAttempts(7);
     }
 
     @Test
@@ -104,6 +107,32 @@ class PasswordAuthFlowTest {
 
         assertTrue(result.success());
         assertEquals(9, result.userId());
+    }
+
+    @Test
+    void correctPassword_resetsFailedAttemptsAfterLockoutWindow() {
+        User user = activeUser("u@example.com", "correct-horse");
+        user.setId(9);
+        user.setFailedLoginAttempts(4);
+        user.setLockedUntil(Instant.now().minus(1, ChronoUnit.MINUTES));
+        when(userRepository.findByEmail("u@example.com")).thenReturn(user);
+
+        AuthenticationFlowSpi.AuthResult result = flow.authenticate(req("u@example.com", "correct-horse"));
+
+        assertTrue(result.success());
+        verify(userRepository).resetFailedAttempts(9);
+    }
+
+    @Test
+    void invitedUser_cannotLogin() {
+        User user = activeUser("invited@example.com", "correct-horse");
+        user.setStatus("invited");
+        when(userRepository.findByEmail("invited@example.com")).thenReturn(user);
+
+        AuthenticationFlowSpi.AuthResult result = flow.authenticate(req("invited@example.com", "correct-horse"));
+
+        assertFalse(result.success());
+        assertEquals("auth.error.invalid_credentials", result.errorMessage());
     }
 
     private User activeUser(String email, String rawPassword) {

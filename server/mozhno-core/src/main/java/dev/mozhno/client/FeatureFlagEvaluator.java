@@ -33,15 +33,24 @@ public class FeatureFlagEvaluator {
             boolean hasDirect = false;
             boolean directOk = true;
 
-            if (s.getContextValuesJson() != null) {
+            if (s.getContextValuesJson() != null && !s.getContextValuesJson().isBlank()) {
                 hasDirect = true;
-                List<FlagConstraintParser.StrategyConstraint> parsed =
-                    FlagConstraintParser.parseStrategyConstraints(s.getContextValuesJson());
+                List<FlagConstraintParser.StrategyConstraint> parsed;
+                try {
+                    parsed = FlagConstraintParser.parseStrategyConstraintsStrict(s.getContextValuesJson());
+                } catch (IllegalArgumentException e) {
+                    // Malformed stored constraints must fail closed, even if segments also match.
+                    return false;
+                }
                 Map<String, ConstraintEval> directConstraints = new LinkedHashMap<>();
                 for (FlagConstraintParser.StrategyConstraint sc : parsed) {
                     ContextDefinition cd = contextDefMap.getOrDefault(sc.cd(), null);
-                    String fieldName = cd != null ? cd.getContextKey() : String.valueOf(sc.cd());
-                    String ctxType = ContextType.fromValue(cd != null ? cd.getContextType() : null).getValue();
+                    if (cd == null) {
+                        // Unresolved/foreign context definition: never evaluate as matching.
+                        return false;
+                    }
+                    String fieldName = cd.getContextKey();
+                    String ctxType = ContextType.fromValue(cd.getContextType()).getValue();
                     String op = sc.op() != null ? sc.op() : DEFAULT_OP;
                     String key = fieldName + "|" + op;
                     directConstraints.computeIfAbsent(key, k -> new ConstraintEval(fieldName, op, ctxType))
@@ -143,25 +152,43 @@ public class FeatureFlagEvaluator {
             case EQ:
                 if (ContextType.NUMBER.getValue().equals(contextType)) {
                     try {
-                        return Double.parseDouble(contextValue) == Double.parseDouble(checkValue);
+                        double da = Double.parseDouble(contextValue);
+                        double db = Double.parseDouble(checkValue);
+                        if (!Double.isFinite(da) || !Double.isFinite(db)) {
+                            return false;
+                        }
+                        return da == db;
                     } catch (NumberFormatException e) { return false; }
                 }
                 return contextValue.equals(checkValue);
             case NE:
                 if (ContextType.NUMBER.getValue().equals(contextType)) {
                     try {
-                        return Double.parseDouble(contextValue) != Double.parseDouble(checkValue);
+                        double da = Double.parseDouble(contextValue);
+                        double db = Double.parseDouble(checkValue);
+                        if (!Double.isFinite(da) || !Double.isFinite(db)) {
+                            return false;
+                        }
+                        return da != db;
                     } catch (NumberFormatException e) { return false; }
                 }
                 return !contextValue.equals(checkValue);
-            case GT:
-                return compareValues(contextType, contextValue, checkValue) > 0;
-            case GTE:
-                return compareValues(contextType, contextValue, checkValue) >= 0;
-            case LT:
-                return compareValues(contextType, contextValue, checkValue) < 0;
-            case LTE:
-                return compareValues(contextType, contextValue, checkValue) <= 0;
+            case GT: {
+                Integer cmp = compareValues(contextType, contextValue, checkValue);
+                return cmp != null && cmp > 0;
+            }
+            case GTE: {
+                Integer cmp = compareValues(contextType, contextValue, checkValue);
+                return cmp != null && cmp >= 0;
+            }
+            case LT: {
+                Integer cmp = compareValues(contextType, contextValue, checkValue);
+                return cmp != null && cmp < 0;
+            }
+            case LTE: {
+                Integer cmp = compareValues(contextType, contextValue, checkValue);
+                return cmp != null && cmp <= 0;
+            }
             case CONTAINS:
                 return contextValue.contains(checkValue);
             default:
@@ -169,20 +196,23 @@ public class FeatureFlagEvaluator {
         }
     }
 
-    private static int compareValues(String contextType, String a, String b) {
+    private static Integer compareValues(String contextType, String a, String b) {
         if (ContextType.NUMBER.getValue().equals(contextType)) {
             try {
                 double da = Double.parseDouble(a);
                 double db = Double.parseDouble(b);
+                if (!Double.isFinite(da) || !Double.isFinite(db)) {
+                    return null;
+                }
                 return Double.compare(da, db);
-            } catch (NumberFormatException e) { return a.compareTo(b); }
+            } catch (NumberFormatException e) { return null; }
         }
         if (ContextType.TIME.getValue().equals(contextType)) {
             try {
                 long ta = Instant.parse(a).toEpochMilli();
                 long tb = Instant.parse(b).toEpochMilli();
                 return Long.compare(ta, tb);
-            } catch (DateTimeParseException e) { return 0; }
+            } catch (DateTimeParseException e) { return null; }
         }
         if (ContextType.SEMVER.getValue().equals(contextType)) {
             return compareSemver(a, b);

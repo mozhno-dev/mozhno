@@ -20,6 +20,7 @@ import java.util.Map;
 public class EnvironmentController {
     private final EnvironmentService environmentService;
     private final EnvironmentAssembler environmentAssembler;
+    private final EnvironmentLimitProvider environmentLimitProvider;
 
     @GetMapping
     @Operation(summary = "Get all environments for a project")
@@ -43,7 +44,7 @@ public class EnvironmentController {
     @GetMapping("/limit")
     @Operation(summary = "Get max environments limit")
     public Map<String, Integer> getLimit() {
-        return Map.of("maxEnvironments", 3);
+        return Map.of("maxEnvironments", environmentLimitProvider.getMaxEnvironments());
     }
 
     @DeleteMapping("/{id:\\d+}")
@@ -79,6 +80,9 @@ public class EnvironmentController {
         String name = asString(body.get("name"));
         if (name == null || name.isBlank()) {
             throw new BadRequestException("Environment name is required");
+        }
+        if (name.length() > 255) {
+            throw new BadRequestException("Environment name must not exceed 255 characters");
         }
         return name;
     }

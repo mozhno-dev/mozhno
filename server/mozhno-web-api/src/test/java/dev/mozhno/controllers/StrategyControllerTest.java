@@ -40,16 +40,13 @@ class StrategyControllerTest extends BaseIntegrationTest {
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
         objectMapper = new ObjectMapper();
 
-        jdbcTemplate.update(
-            "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-            "strategy-test@test.com", passwordEncoder.encode("secret"), "developer", "active");
-
-        Project p = new Project();
+Project p = new Project();
         p.setName("Test Project");
         Project saved = projectRepository.save(p);
         projectId = saved.getId();
-
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, "strategy-test@test.com");
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "strategy-test@test.com", passwordEncoder.encode("secret"), "developer", "active", projectId);
 
         String loginResponse = mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)

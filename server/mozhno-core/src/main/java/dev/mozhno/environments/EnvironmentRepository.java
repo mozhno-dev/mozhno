@@ -139,6 +139,14 @@ public class EnvironmentRepository {
         return count != null ? count : 0;
     }
 
+    /**
+     * Locks the owning project row for the duration of the current transaction.
+     * Used to serialize environment limit checks and creations per project.
+     */
+    public void lockProjectForUpdate(Integer projectId) {
+        jdbc.queryForList("SELECT id FROM projects WHERE id = ? FOR UPDATE", Integer.class, projectId);
+    }
+
     public void deleteByProjectId(Integer projectId) {
         jdbc.update("DELETE FROM environments WHERE project_id = ?", projectId);
     }

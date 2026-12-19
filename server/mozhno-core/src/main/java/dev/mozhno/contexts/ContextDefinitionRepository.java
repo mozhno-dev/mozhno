@@ -98,6 +98,49 @@ public class ContextDefinitionRepository {
             .stream().collect(Collectors.toMap(ContextDefinition::getId, Function.identity()));
     }
 
+    public Map<Integer, ContextDefinition> findByIdsAndProjectId(Set<Integer> ids, Integer projectId) {
+        if (ids == null || ids.isEmpty()) return Collections.emptyMap();
+        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+        Object[] params = new Object[ids.size() + 1];
+        int i = 0;
+        for (Integer id : ids) {
+            params[i++] = id;
+        }
+        params[i] = projectId;
+        return jdbc.query(
+            "SELECT id, name, context_key, context_type, description, created_by, is_strict, project_id, created_at FROM context_definitions WHERE id IN (" + placeholders + ") AND project_id = ?",
+            ROW_MAPPER, params)
+            .stream().collect(Collectors.toMap(ContextDefinition::getId, Function.identity()));
+    }
+
+    public boolean existsByProjectIdAndContextKey(Integer projectId, String contextKey, Integer excludeId) {
+        Integer count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM context_definitions WHERE project_id = ? AND context_key = ? AND (?::integer IS NULL OR id <> ?)",
+            Integer.class, projectId, contextKey, excludeId, excludeId);
+        return count != null && count > 0;
+    }
+
+    public boolean isReferencedByStrategies(Integer contextDefinitionId) {
+        Integer count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM flag_strategies WHERE context_definition_id = ?",
+            Integer.class, contextDefinitionId);
+        if (count != null && count > 0) {
+            return true;
+        }
+        // Additional constraints can reference a context definition only inside JSON.
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+            "\"cd\"\\s*:\\s*\"?" + contextDefinitionId + "\"?(?!\\d)");
+        List<String> jsons = jdbc.queryForList(
+            "SELECT context_values_json FROM flag_strategies WHERE context_values_json IS NOT NULL",
+            String.class);
+        for (String json : jsons) {
+            if (json != null && pattern.matcher(json).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Inserts or updates a context definition. Auto-generates a key if not provided.
      *
@@ -158,6 +201,7 @@ public class ContextDefinitionRepository {
         return jdbc.update("DELETE FROM context_definitions WHERE id = ? AND project_id = ?", id, projectId);
     }
 
+    @CacheEvict(value = CacheNames.CONTEXT_DEFINITIONS, allEntries = true)
     public void deleteByProjectId(Integer projectId) {
         jdbc.update("DELETE FROM context_definitions WHERE project_id = ?", projectId);
     }

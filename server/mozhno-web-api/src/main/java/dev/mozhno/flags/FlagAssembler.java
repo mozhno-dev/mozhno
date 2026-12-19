@@ -44,7 +44,7 @@ public class FlagAssembler {
         Set<Integer> userIds = new HashSet<>();
         if (flag.getCreatorId() != null) userIds.add(flag.getCreatorId());
         if (flag.getArchivedBy() != null) userIds.add(flag.getArchivedBy());
-        Map<Integer, String> userNames = resolveUserNames(userIds);
+        Map<Integer, String> userNames = resolveUserNames(userIds, flag.getProjectId());
 
         List<FlagResponse.TagValueResponse> tags = resolveTags(
             flagTagValueRepository.findByFlagId(flag.getId()), flag.getProjectId());
@@ -85,7 +85,8 @@ public class FlagAssembler {
             if (flag.getCreatorId() != null) userIds.add(flag.getCreatorId());
             if (flag.getArchivedBy() != null) userIds.add(flag.getArchivedBy());
         }
-        Map<Integer, String> userNameMap = resolveUserNames(userIds);
+        Integer projectId = flagWithStrategies.get(0).flag().getProjectId();
+        Map<Integer, String> userNameMap = resolveUserNames(userIds, projectId);
         Map<Integer, List<FlagTagValue>> tagValuesByFlag = flagTagValueRepository.findByFlagIds(allFlagIds);
 
         return flagWithStrategies.stream().map(fws -> {
@@ -133,7 +134,8 @@ public class FlagAssembler {
             if (first.getCreatorId() != null) userIds.add(first.getCreatorId());
             if (first.getArchivedBy() != null) userIds.add(first.getArchivedBy());
         }
-        Map<Integer, String> userNameMap = resolveUserNames(userIds);
+        Integer projectId = groupedByFlag.isEmpty() ? null : groupedByFlag.values().iterator().next().get(0).flag().getProjectId();
+        Map<Integer, String> userNameMap = resolveUserNames(userIds, projectId);
 
         return groupedByFlag.values().stream().map(group -> {
             Flag first = group.get(0).flag();
@@ -220,11 +222,14 @@ public class FlagAssembler {
             .collect(Collectors.toMap(Tag::getId, Function.identity()));
     }
 
-    private Map<Integer, String> resolveUserNames(Set<Integer> userIds) {
+    private Map<Integer, String> resolveUserNames(Set<Integer> userIds, Integer projectId) {
         if (userIds.isEmpty()) return Collections.emptyMap();
         List<User> users = userRepository.findAllByIds(new ArrayList<>(userIds));
         Map<Integer, String> map = new LinkedHashMap<>();
         for (User user : users) {
+            if (projectId != null && (user.getProjectId() == null || !projectId.equals(user.getProjectId()))) {
+                continue;
+            }
             String name = user.getName() != null ? user.getName() : user.getEmail();
             map.put(user.getId(), name + " (" + user.getEmail() + ")");
         }
@@ -233,6 +238,6 @@ public class FlagAssembler {
 
     private String resolveUserName(Integer userId) {
         if (userId == null) return null;
-        return resolveUserNames(Set.of(userId)).get(userId);
+        return resolveUserNames(Set.of(userId), null).get(userId);
     }
 }

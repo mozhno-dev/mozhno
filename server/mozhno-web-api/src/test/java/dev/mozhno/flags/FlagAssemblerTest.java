@@ -25,12 +25,13 @@ class FlagAssemblerTest extends BaseIntegrationTest {
 
     @BeforeEach
     void prepareUsersAndProject() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role) VALUES ('creator@test.com', 'h', 'Creator', 'admin')");
-        creatorId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'creator@test.com'", Integer.class);
-
         Project p = new Project();
         p.setName("Test Project");
         projectId = projectRepository.save(p).getId();
+
+        jdbcTemplate.update("INSERT INTO users (email, password_hash, name, role, project_id) VALUES (?, ?, ?, ?, ?)",
+            "creator@test.com", "h", "Creator", "admin", projectId);
+        creatorId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'creator@test.com'", Integer.class);
 
         tag1 = new Tag();
         tag1.setName("tag-alpha");
@@ -88,7 +89,8 @@ class FlagAssemblerTest extends BaseIntegrationTest {
 
     @Test
     void toResponses_shouldResolveArchivedBy() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role) VALUES ('archiver@test.com', 'h', 'Archiver', 'admin')");
+        jdbcTemplate.update("INSERT INTO users (email, password_hash, name, role, project_id) VALUES (?, ?, ?, ?, ?)",
+            "archiver@test.com", "h", "Archiver", "admin", projectId);
         Integer archiverId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'archiver@test.com'", Integer.class);
 
         Flag flag = new Flag();
@@ -216,7 +218,8 @@ class FlagAssemblerTest extends BaseIntegrationTest {
 
     @Test
     void toEnrichedResponses_shouldHandleArchivedBy() {
-        jdbcTemplate.execute("INSERT INTO users (email, password_hash, name, role) VALUES ('archiver2@test.com', 'h', 'Archiver2', 'admin')");
+        jdbcTemplate.update("INSERT INTO users (email, password_hash, name, role, project_id) VALUES (?, ?, ?, ?, ?)",
+            "archiver2@test.com", "h", "Archiver2", "admin", projectId);
         Integer archiverId2 = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'archiver2@test.com'", Integer.class);
 
         Flag flag = new Flag();

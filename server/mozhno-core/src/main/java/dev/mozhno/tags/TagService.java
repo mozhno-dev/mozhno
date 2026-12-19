@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import dev.mozhno.events.DomainEvent;
 import dev.mozhno.events.DomainEventPublisher;
+import dev.mozhno.exception.BadRequestException;
 import dev.mozhno.exception.NotFoundException;
 
 import java.util.List;
@@ -59,6 +60,7 @@ public class TagService {
      */
     @Transactional
     public Tag create(TagRequest request) {
+        validateColor(request.getColor());
         Tag tag = new Tag();
         tag.setProjectId(request.getProjectId());
         tag.setName(request.getName());
@@ -86,6 +88,7 @@ public class TagService {
             tag = tagRepository.findById(id);
         }
         if (tag == null) throw new NotFoundException("Tag", id);
+        validateColor(request.getColor());
         tag.setName(request.getName());
         tag.setDescription(request.getDescription());
         tag.setColor(request.getColor());
@@ -113,5 +116,14 @@ public class TagService {
         if (deleted == 0) throw new NotFoundException("Tag", id);
         events.publish(DomainEvent.of(projectId, "tag.deleted", "tag",
             id, tag.getName(), "Tag deleted"));
+    }
+
+    private static void validateColor(String color) {
+        if (color == null || color.isBlank()) {
+            throw new BadRequestException("Tag color is required");
+        }
+        if (!color.matches("^#[0-9a-fA-F]{6}$")) {
+            throw new BadRequestException("Color must be a valid hex code (e.g. #ff0000)");
+        }
     }
 }

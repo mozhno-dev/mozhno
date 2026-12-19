@@ -72,23 +72,24 @@ public class PasswordAuthFlow implements AuthenticationFlowSpi {
         if ("suspended".equals(user.getStatus())) {
             return new AuthResult(false, "auth.error.account_suspended", null, null, null, null, null);
         }
+        if (!"active".equals(user.getStatus())) {
+            return new AuthResult(false, "auth.error.invalid_credentials", null, null, null, null, null);
+        }
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(Instant.now())) {
             return new AuthResult(false, "auth.error.account_locked", null, null, null, null, null);
         }
 
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            userRepository.incrementFailedAttempts(user.getId());
-            if (user.getFailedLoginAttempts() + 1 >= securityProperties.getMaxFailedLoginAttempts()) {
-                userRepository.lockUser(user.getId(), Instant.now().plus(securityProperties.getLockoutDurationMinutes(), ChronoUnit.MINUTES));
-                // Clear the counter so the account starts with a fresh attempt budget
-                // once the lockout window expires (avoids instant re-lock).
-                userRepository.resetFailedAttempts(user.getId());
+            int attempts = userRepository.incrementFailedAttempts(user.getId());
+            if (attempts >= securityProperties.getMaxFailedLoginAttempts()) {
+                userRepository.lockUser(user.getId(),
+                    Instant.now().plus(securityProperties.getLockoutDurationMinutes(), ChronoUnit.MINUTES));
                 return new AuthResult(false, "auth.error.account_locked", null, null, null, null, null);
             }
             return new AuthResult(false, "auth.error.invalid_credentials", null, null, null, null, null);
         }
 
-        if (user.getFailedLoginAttempts() > 0) {
+        if (user.getFailedLoginAttempts() > 0 || user.getLockedUntil() != null) {
             userRepository.resetFailedAttempts(user.getId());
         }
         return new AuthResult(true, null,

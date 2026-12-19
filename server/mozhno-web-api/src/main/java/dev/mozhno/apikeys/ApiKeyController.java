@@ -26,6 +26,7 @@ public class ApiKeyController {
 
     @GetMapping
     @Operation(summary = "Get all API keys for a project")
+    @PreAuthorize("hasRole('ADMIN')")
     @ApiResponses(value = {
         @ApiResponse(responseCode = "200", description = "List of API keys",
             content = @Content(schema = @Schema(implementation = ApiKeyResponse.class)))
@@ -37,6 +38,7 @@ public class ApiKeyController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get API key by ID")
+    @PreAuthorize("hasRole('ADMIN')")
     @ApiResponses(value = {
         @ApiResponse(responseCode = "200", description = "API key details",
             content = @Content(schema = @Schema(implementation = ApiKeyResponse.class))),

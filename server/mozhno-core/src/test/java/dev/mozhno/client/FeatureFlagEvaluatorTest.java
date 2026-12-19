@@ -269,8 +269,69 @@ class FeatureFlagEvaluatorTest {
         s.setEnabled(true);
         s.setPercentage(50.5);
 
-        // seed "test-flag" + "56" → bucket 50; intValue(50.5) == 50 → 50 < 50 is false
+        // seed "test-flag" + "56" в†’ bucket 50; intValue(50.5) == 50 в†’ 50 < 50 is false
         assertThat(evaluate(flag(), s, Map.of("userId", "56"), Collections.emptyMap(), Collections.emptyMap()))
             .isFalse();
+    }
+
+    @Test
+    void malformedDirectConstraints_shouldFailClosed() {
+        ContextDefinition cd = contextDef(10, "plan", ContextType.STRING.getValue());
+        FlagStrategy s = new FlagStrategy();
+        s.setEnabled(true);
+        s.setContextValuesJson("not valid json");
+
+        assertThat(evaluate(flag(), s, Map.of("plan", "premium"),
+            Collections.emptyMap(), Map.of(10, cd))).isFalse();
+    }
+
+    @Test
+    void nonArrayDirectConstraints_shouldFailClosed() {
+        FlagStrategy s = new FlagStrategy();
+        s.setEnabled(true);
+        s.setContextValuesJson("{\"cd\":10,\"op\":\"in\",\"val\":\"premium\"}");
+
+        assertThat(evaluate(flag(), s, Map.of("plan", "premium"),
+            Collections.emptyMap(), Collections.emptyMap())).isFalse();
+    }
+
+    @Test
+    void invalidNumberComparison_shouldFailClosed() {
+        ContextDefinition cd = contextDef(11, "age", ContextType.NUMBER.getValue());
+        FlagStrategy s = new FlagStrategy();
+        s.setEnabled(true);
+        s.setContextValuesJson("[{\"cd\":11,\"op\":\"gt\",\"val\":\"18\"}]");
+
+        assertThat(evaluate(flag(), s, Map.of("age", "not-a-number"),
+            Collections.emptyMap(), Map.of(11, cd))).isFalse();
+        assertThat(evaluate(flag(), s, Map.of("age", "21"),
+            Collections.emptyMap(), Map.of(11, cd))).isTrue();
+    }
+
+    @Test
+    void nonFiniteNumberComparison_shouldFailClosed() {
+        ContextDefinition cd = contextDef(13, "score", ContextType.NUMBER.getValue());
+        for (String op : new String[]{"eq", "ne", "gt", "gte", "lt", "lte"}) {
+            FlagStrategy s = new FlagStrategy();
+            s.setEnabled(true);
+            s.setContextValuesJson("[{\"cd\":13,\"op\":\"" + op + "\",\"val\":\"10\"}]");
+            assertThat(evaluate(flag(), s, Map.of("score", "NaN"),
+                Collections.emptyMap(), Map.of(13, cd))).isFalse();
+            assertThat(evaluate(flag(), s, Map.of("score", "Infinity"),
+                Collections.emptyMap(), Map.of(13, cd))).isFalse();
+        }
+    }
+
+    @Test
+    void invalidTimeComparison_shouldFailClosedForLteAndGte() {
+        ContextDefinition cd = contextDef(12, "createdAt", ContextType.TIME.getValue());
+        FlagStrategy s = new FlagStrategy();
+        s.setEnabled(true);
+        s.setContextValuesJson("[{\"cd\":12,\"op\":\"lte\",\"val\":\"2025-01-01T00:00:00Z\"}]");
+
+        assertThat(evaluate(flag(), s, Map.of("createdAt", "not-a-timestamp"),
+            Collections.emptyMap(), Map.of(12, cd))).isFalse();
+        assertThat(evaluate(flag(), s, Map.of("createdAt", "2024-06-01T00:00:00Z"),
+            Collections.emptyMap(), Map.of(12, cd))).isTrue();
     }
 }

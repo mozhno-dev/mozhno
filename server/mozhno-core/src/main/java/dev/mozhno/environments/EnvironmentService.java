@@ -18,13 +18,16 @@ public class EnvironmentService {
     private final DomainEventPublisher events;
     private final QuotaSpi quotaSpi;
     private final ApiKeyRepository apiKeyRepository;
+    private final EnvironmentLimitProvider environmentLimitProvider;
 
     public EnvironmentService(EnvironmentRepository environmentRepository, DomainEventPublisher events,
-                               QuotaSpi quotaSpi, ApiKeyRepository apiKeyRepository) {
+                               QuotaSpi quotaSpi, ApiKeyRepository apiKeyRepository,
+                               EnvironmentLimitProvider environmentLimitProvider) {
         this.environmentRepository = environmentRepository;
         this.events = events;
         this.quotaSpi = quotaSpi;
         this.apiKeyRepository = apiKeyRepository;
+        this.environmentLimitProvider = environmentLimitProvider;
     }
 
     @Transactional(readOnly = true)
@@ -54,6 +57,12 @@ public class EnvironmentService {
             env = environmentRepository.findById(id);
         }
         if (env == null) throw new NotFoundException("Environment", id);
+        if (name == null || name.isBlank()) {
+            throw new BadRequestException("Environment name is required");
+        }
+        if (name.length() > 255) {
+            throw new BadRequestException("Environment name must not exceed 255 characters");
+        }
         env.setName(name);
         env.setDescription(description);
         env.setColor(normalizeColor(color));
@@ -67,6 +76,21 @@ public class EnvironmentService {
     @Transactional
     public Environment create(Integer projectId, String name, String description, String color,
                               boolean requireActivationApproval) {
+        return doCreate(projectId, name, description, color, requireActivationApproval, true);
+    }
+
+    /**
+     * Creates an environment as part of project reset. The user-facing environment
+     * limit is intentionally bypassed so reset always restores the default set.
+     */
+    @Transactional
+    public Environment createForReset(Integer projectId, String name, String description, String color,
+                                      boolean requireActivationApproval) {
+        return doCreate(projectId, name, description, color, requireActivationApproval, false);
+    }
+
+    private Environment doCreate(Integer projectId, String name, String description, String color,
+                                 boolean requireActivationApproval, boolean enforceLimit) {
         if (name == null || name.isBlank()) {
             throw new BadRequestException("Environment name is required");
         }
@@ -74,6 +98,17 @@ public class EnvironmentService {
             throw new BadRequestException("Environment name must not exceed 255 characters");
         }
         QuotaValidator.check(quotaSpi.canCreateEnvironment(projectId));
+        if (enforceLimit) {
+            int maxEnvironments = environmentLimitProvider.getMaxEnvironments();
+            if (maxEnvironments > 0) {
+                // Serialize creates per project so concurrent requests cannot exceed the limit.
+                environmentRepository.lockProjectForUpdate(projectId);
+                if (environmentRepository.countByProjectId(projectId) >= maxEnvironments) {
+                    throw new BadRequestException("ENVIRONMENT_LIMIT_REACHED",
+                        "Environment limit reached (max " + maxEnvironments + ")");
+                }
+            }
+        }
         Environment env = new Environment();
         env.setProjectId(projectId);
         env.setName(name);

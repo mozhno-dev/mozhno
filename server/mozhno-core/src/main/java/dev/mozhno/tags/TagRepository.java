@@ -127,6 +127,7 @@ public class TagRepository {
             + placeholders + ") AND project_id = ?", ROW_MAPPER, args.toArray());
     }
 
+    @CacheEvict(value = CacheNames.TAGS, allEntries = true)
     public void deleteByProjectId(Integer projectId) {
         jdbc.update("DELETE FROM tags WHERE project_id = ?", projectId);
     }

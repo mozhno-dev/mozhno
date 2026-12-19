@@ -1,6 +1,7 @@
 package dev.mozhno.auth;
 
 import dev.mozhno.BaseIntegrationTest;
+import dev.mozhno.projects.Project;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,11 +18,15 @@ class PasswordResetTokenRepositoryTest extends BaseIntegrationTest {
     private PasswordResetTokenRepository repository;
 
     private Integer userId;
+    private Integer projectId;
 
     @BeforeEach
     void setUp() {
-        jdbcTemplate.update("INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-            "pwdreset-test@test.com", "$2a$10$hash", "developer", "active");
+        Project p = new Project();
+        p.setName("Reset Test Project");
+        projectId = projectRepository.save(p).getId();
+        jdbcTemplate.update("INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            "pwdreset-test@test.com", "$2a$10$hash", "developer", "active", projectId);
         userId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = ?", Integer.class,
             "pwdreset-test@test.com");
     }
@@ -137,8 +142,8 @@ class PasswordResetTokenRepositoryTest extends BaseIntegrationTest {
 
     @Test
     void markAllUsedForUser_shouldNotAffectOtherUsers() {
-        jdbcTemplate.update("INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-            "pwdreset-other@test.com", "$2a$10$hash", "viewer", "active");
+        jdbcTemplate.update("INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            "pwdreset-other@test.com", "$2a$10$hash", "viewer", "active", projectId);
         Integer otherUserId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = ?", Integer.class,
             "pwdreset-other@test.com");
 

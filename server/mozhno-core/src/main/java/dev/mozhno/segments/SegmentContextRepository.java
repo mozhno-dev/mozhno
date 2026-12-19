@@ -102,6 +102,37 @@ public class SegmentContextRepository {
     }
 
     /**
+     * Returns context entries for the given segment IDs restricted to segments owned
+     * by the given project. Used by client evaluation to prevent cross-tenant reads.
+     */
+    public List<SegmentContextWithName> findContextsBySegmentIdsAndProjectId(List<Integer> segmentIds, Integer projectId) {
+        if (segmentIds == null || segmentIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String placeholders = String.join(",", Collections.nCopies(segmentIds.size(), "?"));
+        String sql = "SELECT sc.segment_id, cd.id as context_definition_id, cd.context_key as context_name, cd.context_type, sc.operator, sc.context_values " +
+                     "FROM segment_contexts sc " +
+                     "JOIN segments s ON s.id = sc.segment_id " +
+                     "JOIN context_definitions cd ON cd.id = sc.context_definition_id AND cd.project_id = s.project_id " +
+                     "WHERE s.project_id = ? AND sc.segment_id IN (" + placeholders + ") " +
+                     "ORDER BY sc.segment_id, sc.id";
+        Object[] params = new Object[segmentIds.size() + 1];
+        params[0] = projectId;
+        for (int i = 0; i < segmentIds.size(); i++) {
+            params[i + 1] = segmentIds.get(i);
+        }
+        return jdbc.query(sql, (rs, rowNum) ->
+            new SegmentContextWithName(
+                rs.getInt("segment_id"),
+                rs.getInt("context_definition_id"),
+                rs.getString("context_name"),
+                rs.getString("context_type"),
+                rs.getString("operator"),
+                rs.getString("context_values")
+            ), params);
+    }
+
+    /**
      * Deletes all context entries for a segment.
      *
      * @param segmentId the segment ID

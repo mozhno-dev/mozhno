@@ -132,9 +132,9 @@ class ProjectServiceTest {
         verify(contextDefinitionRepository).deleteByProjectId(1);
         verify(tagRepository).deleteByProjectId(1);
         verify(environmentRepository).deleteByProjectId(1);
-        verify(environmentService).create(eq(1), eq("Production"), isNull(), isNull(), eq(false));
-        verify(environmentService).create(eq(1), eq("Staging"), isNull(), isNull(), eq(false));
-        verify(environmentService).create(eq(1), eq("Development"), isNull(), isNull(), eq(false));
+        verify(environmentService).createForReset(eq(1), eq("Production"), isNull(), isNull(), eq(false));
+        verify(environmentService).createForReset(eq(1), eq("Staging"), isNull(), isNull(), eq(false));
+        verify(environmentService).createForReset(eq(1), eq("Development"), isNull(), isNull(), eq(false));
         verify(contextService).createDefinition(any(ContextDefinitionRequest.class), isNull());
     }
 

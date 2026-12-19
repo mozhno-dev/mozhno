@@ -53,6 +53,14 @@ class JwtServiceTest {
     }
 
     @Test
+    void parseToken_shouldReturnNullForUnsignedAlgNoneToken() {
+        // {"alg":"none"}.{"sub":"attacker"}.
+        String unsigned = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJhdHRhY2tlciJ9.";
+        assertNull(jwtService.parseToken(unsigned));
+        assertNull(jwtService.extractProjectIdLenient(unsigned));
+    }
+
+    @Test
     void parseToken_shouldReturnNullForTamperedToken() {
         String token = jwtService.generateAccessToken(testUser);
         String tampered = token.substring(0, token.length() - 5) + "abcde";

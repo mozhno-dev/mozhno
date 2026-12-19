@@ -34,14 +34,13 @@ class ProjectControllerTest extends BaseIntegrationTest {
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
         objectMapper = new ObjectMapper();
 
-        jdbcTemplate.update(
-            "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-            "project-test@test.com", passwordEncoder.encode("secret"), "admin", "active");
-
         Project p = new Project();
         p.setName("Test Project");
         Integer projectId = projectRepository.save(p).getId();
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, "project-test@test.com");
+
+        jdbcTemplate.update(
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            "project-test@test.com", passwordEncoder.encode("secret"), "admin", "active", projectId);
 
         String loginResponse = mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)

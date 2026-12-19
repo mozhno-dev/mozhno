@@ -144,8 +144,14 @@ public class UserRepository {
             ROW_MAPPER, ids.toArray());
     }
 
-    public void incrementFailedAttempts(Integer id) {
-        jdbc.update("UPDATE users SET failed_login_attempts = failed_login_attempts + 1 WHERE id = ?", id);
+    /**
+     * Atomically increments the failed-login counter and returns the new value.
+     */
+    public int incrementFailedAttempts(Integer id) {
+        Integer attempts = jdbc.queryForObject(
+            "UPDATE users SET failed_login_attempts = failed_login_attempts + 1 WHERE id = ? RETURNING failed_login_attempts",
+            Integer.class, id);
+        return attempts != null ? attempts : 0;
     }
 
     public void resetFailedAttempts(Integer id) {
@@ -153,7 +159,10 @@ public class UserRepository {
     }
 
     public void lockUser(Integer id, Instant until) {
-        jdbc.update("UPDATE users SET locked_until = ? WHERE id = ?", Timestamp.from(until), id);
+        // Reset the counter when locking so the user gets a fresh attempt budget after
+        // the lockout window expires, while keeping the lock itself intact.
+        jdbc.update("UPDATE users SET locked_until = ?, failed_login_attempts = 0 WHERE id = ?",
+            Timestamp.from(until), id);
     }
 
     /**
@@ -180,19 +189,22 @@ public class UserRepository {
         jdbc.update("UPDATE users SET avatar_data = ? WHERE id = ?", data, id);
     }
 
-    /** Counts how many users (excluding the given ID) were created by this user and have admin role. */
-    public int countAdminsCreatedBy(Integer creatorId, Integer excludeId) {
-        Integer count = jdbc.queryForObject(
-            "SELECT COUNT(*) FROM users WHERE created_by = ? AND role = 'admin' AND id != ?",
-            Integer.class, creatorId, excludeId);
-        return count != null ? count : 0;
+    /**
+     * Locks the project row for the current transaction, serializing concurrent
+     * admin mutations within the project (see {@code UserService} last-active-admin guard).
+     */
+    public void lockProjectForUpdate(Integer projectId) {
+        jdbc.queryForList("SELECT id FROM projects WHERE id = ? FOR UPDATE", Integer.class, projectId);
     }
 
-    /** Counts how many users were created by this user (used to check if group has children). */
-    public int countByCreatedBy(Integer creatorId) {
+    /**
+     * Counts active admins of a project, excluding the given user.
+     * Used to enforce the project-wide «at least one active admin» invariant.
+     */
+    public int countActiveAdminsByProjectId(Integer projectId, Integer excludeUserId) {
         Integer count = jdbc.queryForObject(
-            "SELECT COUNT(*) FROM users WHERE created_by = ?",
-            Integer.class, creatorId);
+            "SELECT COUNT(*) FROM users WHERE project_id = ? AND role = 'admin' AND status = 'active' AND id != ?",
+            Integer.class, projectId, excludeUserId);
         return count != null ? count : 0;
     }
 }

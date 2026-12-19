@@ -66,9 +66,8 @@ class RbacIntegrationTest extends BaseIntegrationTest {
 
     private String loginAndReturnRaw(String email, String role) throws Exception {
         jdbcTemplate.update(
-                "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-                email, passwordEncoder.encode("Admin1!"), role, "active");
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, email);
+                "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+                email, passwordEncoder.encode("Admin1!"), role, "active", projectId);
         return mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + email + "\",\"password\":\"Admin1!\"}"))
@@ -294,8 +293,8 @@ class RbacIntegrationTest extends BaseIntegrationTest {
     // ──────────────────────────────────────────────
 
     @Test
-    @DisplayName("Role change: old JWT retains privileges until refresh")
-    void roleChange_oldJwtRetainsPrivilegesUntilRefresh() throws Exception {
+    @DisplayName("Role change: refresh token revoked, old JWT valid until it expires")
+    void roleChangeRevokesRefreshTokenWhileOldJwtRemainsValid() throws Exception {
         mockMvc.perform(post("/api/v1/flags")
                         .header("Authorization", devAuth())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -309,29 +308,38 @@ class RbacIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("viewer"));
 
-        mockMvc.perform(get("/api/v1/auth/me")
-                        .header("Authorization", devAuth()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("viewer"));
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + developerRefreshToken + "\"}"))
+                .andExpect(status().isUnauthorized());
 
+        // Residual window by design: the already-issued access token keeps its claims
+        // until it expires (bounded by the access token TTL, ~15 min).
         mockMvc.perform(post("/api/v1/flags")
                         .header("Authorization", devAuth())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"After Change Old Token\",\"key\":\"after-change-old\"}"))
                 .andExpect(status().isCreated());
+    }
 
-        String refreshed = mockMvc.perform(post("/api/v1/auth/refresh")
+    // ──────────────────────────────────────────────
+    //   Suspend: refresh token revocation
+    // ──────────────────────────────────────────────
+
+    @Test
+    @DisplayName("Suspend: refresh token is revoked")
+    void suspendRevokesRefreshToken() throws Exception {
+        mockMvc.perform(put("/api/v1/users/{id}", developerUserId)
+                        .header("Authorization", adminAuth())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"suspended\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("suspended"));
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refreshToken\":\"" + developerRefreshToken + "\"}"))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        String newToken = objectMapper.readTree(refreshed).get("token").asText();
-
-        mockMvc.perform(post("/api/v1/flags")
-                        .header("Authorization", "Bearer " + newToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"After Refresh\",\"key\":\"after-refresh\"}"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     // ──────────────────────────────────────────────
@@ -342,9 +350,8 @@ class RbacIntegrationTest extends BaseIntegrationTest {
     @DisplayName("Suspended user: login is rejected (401 Unauthorized)")
     void suspendedUserLoginRejected() throws Exception {
         jdbcTemplate.update(
-                "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-                "suspended@test.com", passwordEncoder.encode("SuspPass1!"), "developer", "active");
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, "suspended@test.com");
+                "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+                "suspended@test.com", passwordEncoder.encode("SuspPass1!"), "developer", "active", projectId);
 
         jdbcTemplate.update("UPDATE users SET status = 'suspended' WHERE email = ?", "suspended@test.com");
 
@@ -367,9 +374,8 @@ class RbacIntegrationTest extends BaseIntegrationTest {
         int maxAttempts = securityProperties.getMaxFailedLoginAttempts();
 
         jdbcTemplate.update(
-                "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-                "locked@test.com", passwordEncoder.encode("LockPass1!"), "developer", "active");
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, "locked@test.com");
+                "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+                "locked@test.com", passwordEncoder.encode("LockPass1!"), "developer", "active", projectId);
 
         jdbcTemplate.update("UPDATE users SET failed_login_attempts = ? WHERE email = ?",
                 maxAttempts, "locked@test.com");
@@ -384,30 +390,58 @@ class RbacIntegrationTest extends BaseIntegrationTest {
     }
 
     // ──────────────────────────────────────────────
-    //   Admin self-demotion prevention
+    //   Last active admin protection
     // ──────────────────────────────────────────────
 
     @Test
-    @DisplayName("Admin cannot change own role when they have created other users")
-    void adminCannotDemoteSelfWhenHasChildren() throws Exception {
-        jdbcTemplate.update(
-                "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
-                "admin2@test.com", passwordEncoder.encode("Admin2Pass1!"), "admin", "active", projectId);
-        int admin2Id = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = ?", Integer.class, "admin2@test.com");
+    @DisplayName("Last active admin cannot demote self (409)")
+    void lastActiveAdminCannotDemoteSelf() throws Exception {
+        Integer adminId = jdbcTemplate.queryForObject(
+                "SELECT id FROM users WHERE email = ?", Integer.class, "rbac-admin@test.com");
 
-        jdbcTemplate.update(
-                "INSERT INTO users (email, password_hash, role, status, project_id, created_by) VALUES (?, ?, ?, ?, ?, ?)",
-                "child@test.com", passwordEncoder.encode("ChildPass1!"), "viewer", "active", projectId, admin2Id);
-
-        String admin2Raw = loginAndReturnRawForUser("admin2@test.com", "Admin2Pass1!");
-        String admin2Token = objectMapper.readTree(admin2Raw).get("token").asText();
-
-        mockMvc.perform(put("/api/v1/users/{id}", admin2Id)
-                        .header("Authorization", "Bearer " + admin2Token)
+        mockMvc.perform(put("/api/v1/users/{id}", adminId)
+                        .header("Authorization", adminAuth())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"role\":\"viewer\"}"))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value(containsString("Cannot remove the last admin")));
+                .andExpect(jsonPath("$.error").value(containsString("last active admin")));
+
+        assertEquals("admin", jdbcTemplate.queryForObject(
+                "SELECT role FROM users WHERE id = ?", String.class, adminId));
+    }
+
+    @Test
+    @DisplayName("Last active admin cannot suspend self (409)")
+    void lastActiveAdminCannotSuspendSelf() throws Exception {
+        Integer adminId = jdbcTemplate.queryForObject(
+                "SELECT id FROM users WHERE email = ?", Integer.class, "rbac-admin@test.com");
+
+        mockMvc.perform(put("/api/v1/users/{id}", adminId)
+                        .header("Authorization", adminAuth())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"suspended\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(containsString("last active admin")));
+
+        assertEquals("active", jdbcTemplate.queryForObject(
+                "SELECT status FROM users WHERE id = ?", String.class, adminId));
+    }
+
+    @Test
+    @DisplayName("Last active admin cannot set self to invited (409)")
+    void lastActiveAdminCannotSetInvitedSelf() throws Exception {
+        Integer adminId = jdbcTemplate.queryForObject(
+                "SELECT id FROM users WHERE email = ?", Integer.class, "rbac-admin@test.com");
+
+        mockMvc.perform(put("/api/v1/users/{id}", adminId)
+                        .header("Authorization", adminAuth())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"invited\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(containsString("last active admin")));
+
+        assertEquals("active", jdbcTemplate.queryForObject(
+                "SELECT status FROM users WHERE id = ?", String.class, adminId));
     }
 
     // ──────────────────────────────────────────────
@@ -418,9 +452,8 @@ class RbacIntegrationTest extends BaseIntegrationTest {
     @DisplayName("Password change: refresh token is revoked")
     void passwordChangeRevokesRefreshToken() throws Exception {
         jdbcTemplate.update(
-                "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-                "pwdchange@test.com", passwordEncoder.encode("PwdOld1!"), "developer", "active");
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, "pwdchange@test.com");
+                "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+                "pwdchange@test.com", passwordEncoder.encode("PwdOld1!"), "developer", "active", projectId);
         int uid = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = ?", Integer.class, "pwdchange@test.com");
 
         String loginResp = mockMvc.perform(post("/api/v1/auth/login")
@@ -455,9 +488,8 @@ class RbacIntegrationTest extends BaseIntegrationTest {
     @DisplayName("Refresh token reuse: double use revokes entire family")
     void refreshTokenReuseRevokesFamily() throws Exception {
         jdbcTemplate.update(
-                "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-                "reuse@test.com", passwordEncoder.encode("ReusePass1!"), "developer", "active");
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, "reuse@test.com");
+                "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+                "reuse@test.com", passwordEncoder.encode("ReusePass1!"), "developer", "active", projectId);
 
         String loginResp = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -490,17 +522,5 @@ class RbacIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/projects"))
                 .andExpect(status().isUnauthorized());
-    }
-
-    // ──────────────────────────────────────────────
-    //   Helpers
-    // ──────────────────────────────────────────────
-
-    private String loginAndReturnRawForUser(String email, String password) throws Exception {
-        return mockMvc.perform(post("/api/v1/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
     }
 }

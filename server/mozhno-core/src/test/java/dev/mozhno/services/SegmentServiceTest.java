@@ -219,6 +219,19 @@ class SegmentServiceTest {
     }
 
     @Test
+    void delete_segmentUsedByStrategy_shouldBeRejected() {
+        Segment segment = new Segment();
+        segment.setId(1);
+        segment.setProjectId(1);
+        when(segmentRepository.findByIdAndProjectId(1, 1)).thenReturn(segment);
+        when(segmentRepository.countFlagsBySegmentIds(List.of(1))).thenReturn(java.util.Map.of(1, 2));
+
+        assertThrows(BadRequestException.class, () -> segmentService.delete(1, 1));
+        verify(segmentRepository, never()).deleteById(anyInt(), any());
+        verify(segmentContextRepository, never()).deleteBySegmentId(anyInt());
+    }
+
+    @Test
     void create_shouldAcceptValidMultiValueOperator() {
         when(segmentRepository.save(any(Segment.class))).thenAnswer(inv -> {
             Segment s = inv.getArgument(0);
@@ -239,5 +252,35 @@ class SegmentServiceTest {
         Segment result = segmentService.create(req);
         assertNotNull(result);
         assertEquals("Test", result.getName());
+        verify(contextService).validateDefinitionsInProject(any(), eq(1));
+    }
+
+    @Test
+    void create_shouldRejectUnknownOperator() {
+        SegmentRequest req = new SegmentRequest();
+        req.setProjectId(1);
+        req.setName("Test");
+        SegmentRequest.ContextEntry entry = new SegmentRequest.ContextEntry();
+        entry.setContextDefinitionId(2);
+        entry.setOperator("bogus");
+        entry.setContextValues("web");
+        req.setContext(List.of(entry));
+
+        assertThrows(BadRequestException.class, () -> segmentService.create(req));
+        verify(segmentRepository, never()).save(any());
+    }
+
+    @Test
+    void create_shouldRejectNullContextDefinitionId() {
+        SegmentRequest req = new SegmentRequest();
+        req.setProjectId(1);
+        req.setName("Test");
+        SegmentRequest.ContextEntry entry = new SegmentRequest.ContextEntry();
+        entry.setOperator("in");
+        entry.setContextValues("web");
+        req.setContext(List.of(entry));
+
+        assertThrows(BadRequestException.class, () -> segmentService.create(req));
+        verify(segmentRepository, never()).save(any());
     }
 }

@@ -100,7 +100,7 @@ public class PasswordResetService {
         notificationSpi.send(new NotificationSpi.NotificationEvent(
             "EMAIL", email, template.subject(), template.html(), null));
 
-        events.publish(DomainEvent.of(null, "password_reset.requested", "user",
+        events.publish(DomainEvent.of(user.getProjectId(), "password_reset.requested", "user",
             user.getId(), user.getEmail(), "Password reset email sent"));
         return true;
     }
@@ -108,7 +108,7 @@ public class PasswordResetService {
     @Transactional
     public void sendAdminResetEmail(Integer userId, Integer projectId) {
         User user = userRepository.findById(userId);
-        if (user == null || "suspended".equals(user.getStatus())
+        if (user == null || !"active".equals(user.getStatus())
             || user.getProjectId() == null || !user.getProjectId().equals(projectId)) {
             throw new NotFoundException("User", userId);
         }
@@ -132,7 +132,7 @@ public class PasswordResetService {
         notificationSpi.send(new NotificationSpi.NotificationEvent(
             "EMAIL", user.getEmail(), template.subject(), template.html(), null));
 
-        events.publish(DomainEvent.of(null, "password_reset.admin_requested", "user",
+        events.publish(DomainEvent.of(projectId, "password_reset.admin_requested", "user",
             userId, user.getEmail(), "Admin password reset email sent"));
     }
 
@@ -151,21 +151,23 @@ public class PasswordResetService {
             throw new InvalidTokenException("Reset token has expired");
         }
 
-        PasswordValidator.validate(newPassword, null);
-
         User user = userRepository.findById(token.getUserId());
         if (user == null) {
             throw new InvalidTokenException("User not found");
         }
+        if (!"active".equals(user.getStatus())) {
+            throw new InvalidTokenException("Password reset is not allowed for this account");
+        }
+        PasswordValidator.validate(newPassword, user.getEmail());
+
         user.setPasswordHash(passwordEncoder.encode(newPassword));
-        user.setStatus("active");
         userRepository.save(user);
 
         userRepository.resetFailedAttempts(user.getId());
         refreshTokenService.revokeAllForUser(user.getId());
         tokenRepository.markUsed(token.getId());
 
-        events.publish(DomainEvent.of(null, "password_reset.completed", "user",
+        events.publish(DomainEvent.of(user.getProjectId(), "password_reset.completed", "user",
             user.getId(), user.getEmail(), "Password reset completed"));
     }
 

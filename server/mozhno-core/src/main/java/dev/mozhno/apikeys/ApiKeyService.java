@@ -98,7 +98,7 @@ public class ApiKeyService {
         k.setEnvironmentId(request.getEnvironmentId());
         k.setDescription(request.getDescription());
         k.setApiKey(generateRawToken());
-        k.setKeyType(request.getKeyType() != null ? request.getKeyType() : "SERVER");
+        k.setKeyType(normalizeKeyType(request.getKeyType()));
         ApiKey saved = apiKeyRepository.save(k);
         events.publish(DomainEvent.of(saved.getProjectId(), "apikey.created", "apikey",
             saved.getId(), saved.getName(), "Type: " + saved.getKeyType()));
@@ -151,5 +151,16 @@ public class ApiKeyService {
     @Transactional
     public void updateLastUsed(Integer id) {
         apiKeyRepository.updateLastUsed(id);
+    }
+
+    private static String normalizeKeyType(String keyType) {
+        if (keyType == null || keyType.isBlank()) {
+            return "SERVER";
+        }
+        String normalized = keyType.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!"SERVER".equals(normalized) && !"FRONTEND".equals(normalized)) {
+            throw new BadRequestException("Invalid keyType: must be SERVER or FRONTEND");
+        }
+        return normalized;
     }
 }

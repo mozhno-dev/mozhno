@@ -56,9 +56,8 @@ class OverviewControllerTest extends BaseIntegrationTest {
 
     private String loginAs(String email, String role) throws Exception {
         jdbcTemplate.update(
-            "INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?)",
-            email, passwordEncoder.encode("secret"), role, "active");
-        jdbcTemplate.update("UPDATE users SET project_id = ? WHERE email = ?", projectId, email);
+            "INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?)",
+            email, passwordEncoder.encode("secret"), role, "active", projectId);
         String res = mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\"" + email + "\",\"password\":\"secret\"}"))

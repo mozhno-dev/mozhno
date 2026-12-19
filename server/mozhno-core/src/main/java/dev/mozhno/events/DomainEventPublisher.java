@@ -19,7 +19,13 @@ public class DomainEventPublisher {
         String userName = event.userName();
         String userEmail = event.userEmail();
 
-        if (requestContext.isAuthenticated()) {
+        boolean authenticated = false;
+        try {
+            authenticated = requestContext.isAuthenticated();
+        } catch (IllegalStateException ignored) {
+            // No active web request (e.g. scheduled or async invocation).
+        }
+        if (authenticated) {
             userId = userId != null ? userId : requestContext.getUserId();
             userName = userName != null ? userName : requestContext.getUserName();
             userEmail = userEmail != null ? userEmail : requestContext.getUserEmail();

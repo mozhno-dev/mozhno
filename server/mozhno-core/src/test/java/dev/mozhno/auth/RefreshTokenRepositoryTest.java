@@ -1,6 +1,7 @@
 package dev.mozhno.auth;
 
 import dev.mozhno.BaseIntegrationTest;
+import dev.mozhno.projects.Project;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,8 +21,11 @@ class RefreshTokenRepositoryTest extends BaseIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        jdbcTemplate.update("INSERT INTO users (email, password_hash, role, status) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-            "refresh-test@test.com", "$2a$10$hash", "admin", "active");
+        Project p = new Project();
+        p.setName("Refresh Test Project");
+        Integer projectId = projectRepository.save(p).getId();
+        jdbcTemplate.update("INSERT INTO users (email, password_hash, role, status, project_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            "refresh-test@test.com", "$2a$10$hash", "admin", "active", projectId);
         userId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = ?", Integer.class, "refresh-test@test.com");
         jdbcTemplate.execute("DELETE FROM refresh_tokens");
     }

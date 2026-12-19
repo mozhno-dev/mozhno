@@ -21,7 +21,7 @@ public class ApiKeyAuthentication extends AbstractAuthenticationToken {
     private final String keyType;
 
     public ApiKeyAuthentication(String apiKey, Integer projectId, String keyName, Integer environmentId, String keyType) {
-        super("FRONTEND".equals(keyType)
+        super("FRONTEND".equalsIgnoreCase(keyType)
             ? List.of(new SimpleGrantedAuthority("ROLE_CLIENT"), new SimpleGrantedAuthority("ROLE_FRONTEND"))
             : List.of(new SimpleGrantedAuthority("ROLE_CLIENT"), new SimpleGrantedAuthority("ROLE_SERVER")));
         this.apiKey = apiKey;

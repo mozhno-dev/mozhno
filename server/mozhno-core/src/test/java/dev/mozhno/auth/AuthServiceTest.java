@@ -33,12 +33,16 @@ class AuthServiceTest {
     @Mock
     private AuthenticationFlowSpi authFlow;
 
+    @Mock
+    private dev.mozhno.settings.ProjectSettingsRepository projectSettingsRepository;
+
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
         List<AuthenticationFlowSpi> flows = List.of(authFlow);
-        authService = new AuthService(flows, jwtService, refreshTokenService, userRepository);
+        authService = new AuthService(flows, jwtService, refreshTokenService, userRepository,
+            projectSettingsRepository);
     }
 
     private void mockLoginSuccess(String email, String password, User user) {

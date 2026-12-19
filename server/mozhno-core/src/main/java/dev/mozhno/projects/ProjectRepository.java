@@ -50,6 +50,14 @@ public class ProjectRepository {
      * @return the project, or null if not found
      */
     @Cacheable(CacheNames.PROJECTS)
+    /**
+     * Locks the project row for the current transaction. Serializes project reset
+     * with environment/user mutations that lock the same row.
+     */
+    public void lockProjectForUpdate(Integer id) {
+        jdbc.queryForList("SELECT id FROM projects WHERE id = ? FOR UPDATE", Integer.class, id);
+    }
+
     public Project findById(Integer id) {
         try {
             return jdbc.queryForObject("SELECT id, name, description, logo, created_at FROM projects WHERE id = ?", ROW_MAPPER, id);

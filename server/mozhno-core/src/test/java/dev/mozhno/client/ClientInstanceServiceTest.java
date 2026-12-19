@@ -45,6 +45,13 @@ class ClientInstanceServiceTest {
     }
 
     @Test
+    void record_withOverlongFields_shouldTruncateToColumnLimits() {
+        service.record(1, 2, 3, "a".repeat(300), "i".repeat(300), "t".repeat(50), "v".repeat(100), "k".repeat(50));
+        verify(repository).upsert(1, 2, 3,
+            "a".repeat(128), "i".repeat(128), "t".repeat(16), "v".repeat(32), "k".repeat(16));
+    }
+
+    @Test
     void getInstances_withEnvironmentId_shouldFilterByEnvironment() {
         ClientInstance ci = new ClientInstance();
         ci.setAppName("App");

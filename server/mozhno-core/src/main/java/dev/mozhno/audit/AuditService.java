@@ -3,8 +3,11 @@ package dev.mozhno.audit;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import dev.mozhno.exception.BadRequestException;
 import dev.mozhno.spi.QuotaSpi;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 /**
@@ -46,8 +49,33 @@ public class AuditService {
      */
     @Transactional(readOnly = true)
     public List<AuditEvent> findByProjectId(Integer projectId, int page, int size, String dateFrom, String dateTo) {
-        int offset = Math.multiplyExact(page, size);
-        return repository.findByProjectId(projectId, size, offset, dateFrom, dateTo);
+        if (page < 0) {
+            throw new BadRequestException("page must be >= 0");
+        }
+        if (size < 1 || size > 200) {
+            throw new BadRequestException("size must be between 1 and 200");
+        }
+        LocalDate from = parseDate(dateFrom, "dateFrom");
+        LocalDate to = parseDate(dateTo, "dateTo");
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new BadRequestException("dateFrom must not be after dateTo");
+        }
+        long offsetLong = (long) page * size;
+        if (offsetLong > Integer.MAX_VALUE) {
+            throw new BadRequestException("page is too large");
+        }
+        return repository.findByProjectId(projectId, size, (int) offsetLong, dateFrom, dateTo);
+    }
+
+    private static LocalDate parseDate(String value, String field) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException e) {
+            throw new BadRequestException(field + " must be in ISO format (yyyy-MM-dd)");
+        }
     }
 
     /**
@@ -90,7 +118,10 @@ public class AuditService {
     @Scheduled(cron = "0 0 3 * * ?")
     @Transactional
     public void purgeOldEvents() {
-        int retentionDays = quotaSpi.getAuditRetentionDays(null);
+        int configuredDays = auditProperties.getRetentionDays();
+        int quotaDays = quotaSpi.getAuditRetentionDays(null);
+        int retentionDays = quotaDays > 0 ? Math.min(configuredDays, quotaDays) : configuredDays;
+        retentionDays = Math.max(1, retentionDays);
         int deleted = repository.deleteOlderThan(retentionDays);
         if (deleted > 0) {
             log(null, null, "system", "system", "audit.purged",

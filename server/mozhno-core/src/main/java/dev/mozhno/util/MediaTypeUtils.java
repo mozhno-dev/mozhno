@@ -102,10 +102,12 @@ public final class MediaTypeUtils {
         if (data == null || data.length < 4) return null;
 
         if (data[0] == (byte) 0x89 && data.length >= 24) {
-            return new int[]{
-                readIntBE(data, 16),
-                readIntBE(data, 20)
-            };
+            long width = readIntBE(data, 16) & 0xFFFFFFFFL;
+            long height = readIntBE(data, 20) & 0xFFFFFFFFL;
+            if (width <= 0 || height <= 0 || width > Integer.MAX_VALUE || height > Integer.MAX_VALUE) {
+                return null;
+            }
+            return new int[]{(int) width, (int) height};
         }
 
         if (data[0] == (byte) 0xFF && data[1] == (byte) 0xD8) {

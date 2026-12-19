@@ -1,5 +1,6 @@
 package dev.mozhno.projects;
 
+import dev.mozhno.CacheNames;
 import dev.mozhno.ContextType;
 import dev.mozhno.apikeys.ApiKeyRepository;
 import dev.mozhno.audit.AuditEventRepository;
@@ -22,6 +23,8 @@ import dev.mozhno.segments.SegmentRepository;
 import dev.mozhno.settings.ProjectSettingsRepository;
 import dev.mozhno.tags.TagRepository;
 
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -125,7 +128,16 @@ public class ProjectService {
      * User assignments to the project are preserved.
      */
     @Transactional
+    @Caching(evict = {
+        @CacheEvict(value = CacheNames.CLIENT_FLAGS, allEntries = true),
+        @CacheEvict(value = CacheNames.TAGS, allEntries = true),
+        @CacheEvict(value = CacheNames.CONTEXT_DEFINITIONS, allEntries = true),
+        @CacheEvict(value = CacheNames.SEGMENTS, allEntries = true),
+        @CacheEvict(value = CacheNames.FLAGS, allEntries = true),
+        @CacheEvict(value = CacheNames.PROJECTS, allEntries = true)
+    })
     public Project reset(Integer id) {
+        projectRepository.lockProjectForUpdate(id);
         Project p = projectRepository.findById(id);
         if (p == null) {
             throw new NotFoundException("Project", id);
@@ -151,13 +163,13 @@ public class ProjectService {
         projectRepository.updateLogo(id, null, null);
         projectRepository.save(p);
 
-        environmentService.create(id, "Production", null, null, false);
-        environmentService.create(id, "Staging", null, null, false);
-        environmentService.create(id, "Development", null, null, false);
+        environmentService.createForReset(id, "Production", null, null, false);
+        environmentService.createForReset(id, "Staging", null, null, false);
+        environmentService.createForReset(id, "Development", null, null, false);
         ContextDefinitionRequest ctxRequest = new ContextDefinitionRequest();
         ctxRequest.setProjectId(id);
         ctxRequest.setName("userId");
-        ctxRequest.setKey("user_id");
+        ctxRequest.setKey("userId");
         ctxRequest.setType(ContextType.STRING.getValue());
         ctxRequest.setDescription("User identifier");
         contextService.createDefinition(ctxRequest, null);
@@ -190,7 +202,7 @@ public class ProjectService {
         } catch (IOException e) {
             throw new BadRequestException("IMAGE_READ_ERROR", "Failed to read image");
         }
-        if (dims == null) {
+        if (dims == null || dims[0] <= 0 || dims[1] <= 0) {
             throw new BadRequestException("IMAGE_READ_ERROR", "Failed to read image");
         }
         long pixels = (long) dims[0] * (long) dims[1];

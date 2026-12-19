@@ -249,12 +249,26 @@ class UserInviteServiceTest {
         when(passwordEncoder.encode("Password123!")).thenReturn("hashed-pw");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);
-            u.setId(100);
-            return u;
+            // Simulate the real repository: INSERT returns a freshly loaded instance
+            // instead of mutating the caller's object.
+            User saved = new User();
+            saved.setId(100);
+            saved.setEmail(u.getEmail());
+            saved.setName(u.getName());
+            saved.setRole(u.getRole());
+            saved.setStatus(u.getStatus());
+            saved.setLocale(u.getLocale());
+            saved.setPasswordHash(u.getPasswordHash());
+            saved.setProjectId(u.getProjectId());
+            saved.setCreatedBy(u.getCreatedBy());
+            saved.setCreatedAt(Instant.now());
+            return saved;
         });
 
         UserDto result = userInviteService.acceptInvite("valid-token", "John Doe", "Password123!");
 
+        assertThat(result.id()).isEqualTo(100);
+        assertThat(result.createdAt()).isNotNull();
         assertThat(result.email()).isEqualTo("newuser@example.com");
         assertThat(result.name()).isEqualTo("John Doe");
         assertThat(result.role()).isEqualTo("developer");

@@ -76,6 +76,9 @@ public class IntegrationRepository {
      * @return the saved integration
      */
     public Integration save(Integration integration) {
+        String configJson = integration.getConfigJson() != null ? integration.getConfigJson() : "{}";
+        String subscriptionsJson = integration.getEventSubscriptionsJson() != null
+            ? integration.getEventSubscriptionsJson() : "[]";
         if (integration.getId() == null) {
             GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
             jdbc.update(con -> {
@@ -86,8 +89,8 @@ public class IntegrationRepository {
                 ps.setString(2, integration.getType());
                 ps.setString(3, integration.getName());
                 ps.setBoolean(4, integration.isEnabled());
-                ps.setString(5, integration.getConfigJson());
-                ps.setString(6, integration.getEventSubscriptionsJson());
+                ps.setString(5, configJson);
+                ps.setString(6, subscriptionsJson);
                 return ps;
             }, keyHolder);
             integration.setId(keyHolder.getKey().intValue());
@@ -95,7 +98,7 @@ public class IntegrationRepository {
             jdbc.update(
                 "UPDATE integrations SET type = ?, name = ?, enabled = ?, config_json = ?::jsonb, event_subscriptions_json = ?::jsonb, last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND project_id = ?",
                 integration.getType(), integration.getName(), integration.isEnabled(),
-                integration.getConfigJson(), integration.getEventSubscriptionsJson(), integration.getLastError(), integration.getId(), integration.getProjectId());
+                configJson, subscriptionsJson, integration.getLastError(), integration.getId(), integration.getProjectId());
         }
         return integration;
     }

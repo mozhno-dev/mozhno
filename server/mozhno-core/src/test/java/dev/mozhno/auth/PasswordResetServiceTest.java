@@ -322,7 +322,7 @@ class PasswordResetServiceTest {
 
     @Test
     void resetPassword_success_shouldUpdatePasswordAndMarkUsed() {
-        User user = createTestUser(1, "invited");
+        User user = createTestUser(1, "active");
         PasswordResetToken token = new PasswordResetToken();
         token.setId(10);
         token.setUserId(1);
@@ -340,8 +340,29 @@ class PasswordResetServiceTest {
         assertThat(user.getStatus()).isEqualTo("active");
 
         verify(refreshTokenService).revokeAllForUser(1);
+
         verify(tokenRepository).markUsed(10);
         verify(events).publish(any(DomainEvent.class));
+    }
+
+    @Test
+    void resetPassword_suspendedUser_shouldBeRejected() {
+        User user = createTestUser(1, "suspended");
+        PasswordResetToken token = new PasswordResetToken();
+        token.setId(10);
+        token.setUserId(1);
+        token.setExpiresAt(Instant.now().plus(1, java.time.temporal.ChronoUnit.HOURS));
+
+        when(tokenRepository.findByHashForUpdate(anyString())).thenReturn(token);
+        when(userRepository.findById(1)).thenReturn(user);
+
+        assertThatThrownBy(() -> passwordResetService.resetPassword("valid-token", "Newpassword1!"))
+            .isInstanceOf(PasswordResetService.InvalidTokenException.class);
+
+        assertThat(user.getStatus()).isEqualTo("suspended");
+        assertThat(user.getPasswordHash()).isNotEqualTo("hashed-password");
+        verify(userRepository, never()).save(any());
+        verify(refreshTokenService, never()).revokeAllForUser(any());
     }
 
     @Test
